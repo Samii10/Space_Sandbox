@@ -3,6 +3,7 @@ package project.aoop.space_sandbox.service;
 import org.springframework.stereotype.Service;
 import org.springframework.beans.factory.annotation.Autowired;
 import project.aoop.space_sandbox.camera.GameCamera;
+import project.aoop.space_sandbox.config.UpgradeConfig;
 import project.aoop.space_sandbox.entity.Asteroid;
 import project.aoop.space_sandbox.entity.Bullet;
 import project.aoop.space_sandbox.entity.CelestialBody;
@@ -27,7 +28,8 @@ public class AsteroidService {
     // ── Belt layout (world units, centred on the Sun) ────────────────────
     public static final double BELT_INNER = 1000.0;   // Mars orbit is 750
     public static final double BELT_OUTER = 1700.0;   // Jupiter orbit is 2000
-    public static final int    MAX_HULL   = 100;
+    public static final int    MAX_HULL   = (int) UpgradeConfig.definition(
+            UpgradeConfig.NodeId.HULL_PLATING).value(0, 0);
 
     private static final double BELT_EDGE_FADE = 90.0;   // belt thins out over this distance at both edges
     private static final double BELT_DENSITY   = 12.0;   // asteroids per 1000 square world units
@@ -56,8 +58,6 @@ public class AsteroidService {
     private static final double LASER_DPS_CHARGE = 24.0;  // extra at full charge
 
     private static final double HIT_INVULN       = 0.45;  // seconds of protection after a hit
-    private static final double HULL_REGEN_DELAY = 8.0;   // seconds without a hit before repairs start
-    private static final double HULL_REGEN_RATE  = 2.0;   // hull points per second (0 = no regen)
 
     /** An incoming asteroid that is on a collision course with the ship. */
     public static class Threat {
@@ -76,6 +76,8 @@ public class AsteroidService {
     private final LevelService  levelService;
     private final CombatService combatService;
     private final DifficultySettings difficultySettings;
+    private final ShipStats stats;
+    private final PickupService pickupService;
 
     private final List<Asteroid>      asteroids   = new ArrayList<>();
     private final List<Debris>        debris      = new ArrayList<>();
@@ -93,19 +95,35 @@ public class AsteroidService {
 
     private double invuln      = 0;
     private double hitFlash    = 0;
-    private double sinceHit    = 999;
     private double regenAccum  = 0;
 
     @Autowired
     public AsteroidService(GameCamera camera, LevelService levelService,
                            CombatService combatService, DifficultySettings difficultySettings,
-                           Star star, List<Planet> planets) {
+                           Star star, List<Planet> planets, ShipStats stats,
+                           PickupService pickupService) {
         this.camera = camera;
         this.levelService = levelService;
         this.combatService = combatService;
         this.difficultySettings = difficultySettings;
+        this.stats = stats;
+        this.pickupService = pickupService;
         solids.add(star);
         solids.addAll(planets);
+    }
+
+    public AsteroidService(GameCamera camera, LevelService levelService,
+                           CombatService combatService, DifficultySettings difficultySettings,
+                           Star star, List<Planet> planets, ShipStats stats) {
+        this(camera, levelService, combatService, difficultySettings, star, planets,
+                stats, new PickupService());
+    }
+
+    public AsteroidService(GameCamera camera, LevelService levelService,
+                           CombatService combatService, DifficultySettings difficultySettings,
+                           Star star, List<Planet> planets) {
+        this(camera, levelService, combatService, difficultySettings, star, planets,
+                new ShipStats(new PlayerProfile(), levelService));
     }
 
     public AsteroidService(GameCamera camera, LevelService levelService,
@@ -118,6 +136,10 @@ public class AsteroidService {
     // ════════════════════════════════════════════════════════════════════
 
     public void update(double dt, Ship ship) {
+        update(dt, ship, true);
+    }
+
+    public void update(double dt, Ship ship, boolean safeToRegenerate) {
         inBelt = isBeltRadius(Math.hypot(ship.getX(), ship.getY()), 40.0);
 
         streamBelt(dt, ship);
@@ -132,7 +154,8 @@ public class AsteroidService {
         cullIncoming(ship);
         updateDebris(dt);
         updateThreats(ship);
-        updateHull(dt, ship);
+        updateHull(dt, ship, safeToRegenerate);
+        pickupService.update(dt, ship);
     }
 
     // ════════════════════════════════════════════════════════════════════
@@ -278,7 +301,7 @@ public class AsteroidService {
     }
 
     private double incomingSpeed() {
-        return Math.max(9.0, Math.min(55.0, levelService.getSpeedLimit() * 0.65));
+        return Math.max(9.0, Math.min(55.0, levelService.getEnemySpeedReference() * 0.65));
     }
 
     private void spawnWave(Ship ship) {
@@ -350,7 +373,8 @@ public class AsteroidService {
 
                 double rr = a.getRadius() + BULLET_RADIUS;
                 if (distSqToSegment(a.getX(), a.getY(), x0, y0, x1, y1) <= rr * rr) {
-                    a.damage(BULLET_DAMAGE);
+                    a.damage(Math.max(BULLET_DAMAGE, b.getPower() / 10.0));
+                    if (b.isRocket()) combatService.detonate(b);
                     for (int k = 0; k < 3 && debris.size() < MAX_DEBRIS; k++) {
                         double ang = rng.nextDouble() * Math.PI * 2;
                         double spd = 3.0 + rng.nextDouble() * 6.0;
@@ -372,7 +396,8 @@ public class AsteroidService {
             double x1 = x0 + Math.cos(b.getAngle()) * b.getBeamLength();
             double y1 = y0 + Math.sin(b.getAngle()) * b.getBeamLength();
             double hw  = b.getBeamHalfWidth();
-            double dps = LASER_DPS_BASE + LASER_DPS_CHARGE * b.getChargeLevel();
+            double dps = (LASER_DPS_BASE + LASER_DPS_CHARGE * b.getChargeLevel())
+                    * stats.getLaserDamageMultiplier();
 
             for (Asteroid a : asteroids) {
                 if (a.isDead()) continue;
@@ -414,11 +439,11 @@ public class AsteroidService {
                 double rel = Math.hypot(a.getVx() - ship.getVx(), a.getVy() - ship.getVy());
                 int dmg = (int) Math.round(Math.min(30.0, 3.0 + a.getRadius() * 2.2 + rel * 0.08)
                         * difficultySettings.getIncomingDamageMultiplier());
+                dmg = (int) Math.round(dmg * stats.getDamageTakenMultiplier());
                 dmg = Math.max(1, dmg);
                 ship.setHealth(Math.max(0, ship.getHealth() - dmg));
                 invuln   = HIT_INVULN;
                 hitFlash = 1.0;
-                sinceHit = 0;
                 System.out.println("💥 Asteroid hit: -" + dmg + " hull (" + ship.getHealth() + " left)");
             }
             a.destroy();   // the rock shatters either way
@@ -432,6 +457,9 @@ public class AsteroidService {
             if (!a.isDead()) continue;
 
             explode(a);
+            if (a.isCredited() && a.getRadius() >= UpgradeConfig.LARGE_ASTEROID_RADIUS) {
+                pickupService.dropLargeAsteroid(a.getX(), a.getY(), a.getVx(), a.getVy());
+            }
             if (a.getKind() == Asteroid.Kind.BELT) destroyedIds.add(a.getId());   // stays gone
             if (a.isCredited()) destroyedCount++;
             it.remove();
@@ -487,17 +515,18 @@ public class AsteroidService {
         threats.sort((p, q) -> Double.compare(p.eta, q.eta));
     }
 
-    // Slow hull repair after a quiet spell
-    private void updateHull(double dt, Ship ship) {
-        sinceHit += dt;
-        if (HULL_REGEN_RATE <= 0) return;
-        if (ship.getHealth() <= 0 || ship.getHealth() >= MAX_HULL) return;
-        if (sinceHit < HULL_REGEN_DELAY) return;
+    private void updateHull(double dt, Ship ship, boolean safeToRegenerate) {
+        if (stats.getHullRegenRate() <= 0) return;
+        int maxHull = stats.getMaxHull();
+        if (!safeToRegenerate || ship.getHealth() <= 0 || ship.getHealth() >= maxHull) {
+            regenAccum = 0;
+            return;
+        }
 
-        regenAccum += HULL_REGEN_RATE * dt;
+        regenAccum += stats.getHullRegenRate() * dt;
         int whole = (int) regenAccum;
         if (whole > 0) {
-            ship.setHealth(Math.min(MAX_HULL, ship.getHealth() + whole));
+            ship.setHealth(Math.min(maxHull, ship.getHealth() + whole));
             regenAccum -= whole;
         }
     }

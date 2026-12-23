@@ -1,6 +1,8 @@
 package project.aoop.space_sandbox.engine;
 
 import javafx.animation.AnimationTimer;
+import javafx.scene.input.KeyCode;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
 import project.aoop.space_sandbox.camera.GameCamera;
 import project.aoop.space_sandbox.config.PhysicsConfig;
@@ -17,14 +19,24 @@ import project.aoop.space_sandbox.physics.OrbitalMechanics;
 import project.aoop.space_sandbox.render.GameRenderer;
 import project.aoop.space_sandbox.render.MinimapRenderer;
 import project.aoop.space_sandbox.render.SolarSystemMap;
+import project.aoop.space_sandbox.render.ShipUpgradeScreen;
 import project.aoop.space_sandbox.render.TempMenu;
 import project.aoop.space_sandbox.service.AsteroidService;
 import project.aoop.space_sandbox.service.BoostService;
 import project.aoop.space_sandbox.service.CombatService;
+import project.aoop.space_sandbox.service.DockingService;
 import project.aoop.space_sandbox.service.EnemyService;
 import project.aoop.space_sandbox.service.GameSession;
 import project.aoop.space_sandbox.service.LevelService;
+import project.aoop.space_sandbox.service.LevelFlowService;
 import project.aoop.space_sandbox.service.ShipService;
+import project.aoop.space_sandbox.service.ShipUpgradeService;
+import project.aoop.space_sandbox.service.SlingshotService;
+import project.aoop.space_sandbox.service.ResearchObjective;
+import project.aoop.space_sandbox.service.PickupService;
+import project.aoop.space_sandbox.service.WarpService;
+import project.aoop.space_sandbox.story.StoryDirector;
+import project.aoop.space_sandbox.story.StoryEvents;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -35,6 +47,7 @@ public class GameLoop extends AnimationTimer {
     private static final double AIM_DEAD_ZONE = 14.0;   // pixels around the ship where the cursor is ignored
 
     private long    lastTime      = 0;
+    private double autosaveElapsed;
     private boolean levelUpHeld   = false;
     private boolean levelDownHeld = false;
     private boolean escHeld       = false;
@@ -55,9 +68,19 @@ public class GameLoop extends AnimationTimer {
     private final List<Planet>     planets;
     private final OrbitalMechanics orbitalMechanics;
     private final LevelService     levelService;
+    private final SlingshotService slingshotService;
+    private final DockingService dockingService;
+    private final ResearchObjective researchObjective;
+    private final PickupService pickupService;
+    private final WarpService warpService;
+    private final LevelFlowService levelFlowService;
+    private boolean clientWarpVisual;
+    private double clientWarpElapsed;
     private final CombatService    combatService;
     private final AsteroidService  asteroidService;
     private final BoostService     boostService;
+    private final ShipUpgradeService shipUpgrades;
+    private final ShipUpgradeScreen upgradeScreen;
     private final SolarSystemMap   solarSystemMap;
     private final MinimapRenderer  minimapRenderer;
     private final NetworkService   networkService;
@@ -71,20 +94,32 @@ public class GameLoop extends AnimationTimer {
     private final LandingAnimationState landingAnimationState;
     private final PlatformerState platformerState;
     private final TakeoffTransitionState takeoffTransitionState;
+    private final CampaignProgression campaignProgression;
+    private final StoryDirector storyDirector;
+    private final ApplicationEventPublisher eventPublisher;
 
     public GameLoop(GameState gameState, ShipService shipService,
                     InputHandler inputHandler, GameRenderer renderer,
                     GameCamera camera, Star star, List<Planet> planets,
                     OrbitalMechanics orbitalMechanics, LevelService levelService,
+                    SlingshotService slingshotService,
+                    DockingService dockingService, ResearchObjective researchObjective,
+                    PickupService pickupService,
+                    WarpService warpService, LevelFlowService levelFlowService,
                     CombatService combatService, AsteroidService asteroidService,
                     EnemyService enemyService, BoostService boostService,
+                    ShipUpgradeService shipUpgrades,
+                    ShipUpgradeScreen upgradeScreen,
                     SolarSystemMap solarSystemMap, MinimapRenderer minimapRenderer,
                     NetworkService networkService, GameSession gameSession,
                     TempMenu tempMenu, GameStateManager stateManager,
                     MenuState menuState, PauseState pauseState, SpaceState spaceState,
                     LandingAnimationState landingAnimationState,
                     PlatformerState platformerState,
-                    TakeoffTransitionState takeoffTransitionState) {
+                    TakeoffTransitionState takeoffTransitionState,
+                    CampaignProgression campaignProgression,
+                    StoryDirector storyDirector,
+                    ApplicationEventPublisher eventPublisher) {
         this.gameState        = gameState;
         this.shipService      = shipService;
         this.inputHandler     = inputHandler;
@@ -94,9 +129,17 @@ public class GameLoop extends AnimationTimer {
         this.planets          = planets;
         this.orbitalMechanics = orbitalMechanics;
         this.levelService     = levelService;
+        this.slingshotService = slingshotService;
+        this.dockingService = dockingService;
+        this.researchObjective = researchObjective;
+        this.pickupService = pickupService;
+        this.warpService = warpService;
+        this.levelFlowService = levelFlowService;
         this.combatService    = combatService;
         this.asteroidService  = asteroidService;
-        this.boostService     = boostService;
+        this.boostService = boostService;
+        this.shipUpgrades = shipUpgrades;
+        this.upgradeScreen = upgradeScreen;
         this.solarSystemMap   = solarSystemMap;
         this.minimapRenderer  = minimapRenderer;
         this.networkService   = networkService;
@@ -110,6 +153,31 @@ public class GameLoop extends AnimationTimer {
         this.landingAnimationState = landingAnimationState;
         this.platformerState = platformerState;
         this.takeoffTransitionState = takeoffTransitionState;
+        this.campaignProgression = campaignProgression;
+        this.storyDirector = storyDirector;
+        this.eventPublisher = eventPublisher;
+        enemyService.setBossDefeatedListener(boss -> publishStoryEvent(
+                new StoryEvents.BossDefeated(boss)));
+        enemyService.setBossEventListener((boss, event) -> publishStoryEvent(
+                new StoryEvents.BossEvent(boss, event)));
+        networkService.setWarpListener(message -> {
+            if (message.started()) {
+                clientWarpVisual = true;
+                clientWarpElapsed = 0;
+            } else {
+                clientWarpVisual = false;
+                clientWarpElapsed = 0;
+            }
+        });
+        networkService.setFlowListener(message ->
+                levelFlowService.applyRemoteEvent(message.event(), message.level()));
+        networkService.setPickupListener(pickupService::applyRemotePickup);
+    }
+
+    private Planet findPlanet(String name) {
+        return planets.stream()
+                .filter(p -> p.getName().equalsIgnoreCase(name))
+                .findFirst().orElse(null);
     }
 
     public void setCanvasSize(double w, double h) {
@@ -122,12 +190,54 @@ public class GameLoop extends AnimationTimer {
         if (lastTime == 0) { lastTime = now; return; }
         double dt = Math.min((now - lastTime) / 1_000_000_000.0, 0.05);
         lastTime = now;
+        if (gameSession.isGameActive()) {
+            autosaveElapsed += dt;
+            if (autosaveElapsed >= 2.0) {
+                gameSession.save();
+                autosaveElapsed = 0;
+            }
+        }
+
+        if (upgradeScreen.isOpen()) {
+            if (inputHandler.closeMap()) {
+                if (!escHeld) {
+                    upgradeScreen.close();
+                    escHeld = true;
+                }
+            } else {
+                escHeld = false;
+            }
+            if (inputHandler.isMouseJustReleased()) {
+                upgradeScreen.handleClick(inputHandler.getMouseX(), inputHandler.getMouseY(),
+                        canvasW, canvasH);
+            }
+            inputHandler.setCursorHidden(false);
+            if (stateManager.isMenu()) {
+                menuState.render(canvasW, canvasH);
+            } else if (stateManager.isPaused()) {
+                pauseState.render(canvasW, canvasH);
+            } else if (gameState.getState() == GameState.State.PLATFORMER) {
+                renderer.renderPlatformer(platformerState, canvasW, canvasH);
+            } else if (gameState.getState() == GameState.State.LANDING_ANIMATION) {
+                Planet planet = landingAnimationState.getPlanet();
+                renderer.renderLandingAnimation(shipService.getShip(), planet,
+                        landingAnimationState.getProgress(), canvasW, canvasH);
+            } else if (gameState.getState() == GameState.State.TAKEOFF) {
+                renderer.renderTakeoff(shipService.getShip(), platformerState.getPlanetName(),
+                        takeoffTransitionState.getProgress(), canvasW, canvasH);
+            } else {
+                renderer.render(shipService.getShip(), boostService.isActive());
+            }
+            inputHandler.clearFrameState();
+            return;
+        }
 
         // ── Menu: nothing of the game runs ────────────────────────────────
         if (stateManager.isMenu()) {
             boolean escapeDown = inputHandler.closeMap();
             if (escapeDown && !escHeld) {
                 if (tempMenu.isOptionsOpen()) tempMenu.closeSettings();
+                else if (tempMenu.isDeveloperMenuOpen()) tempMenu.closeDeveloperMenu();
                 else tempMenu.openSettings(false);
             }
             escHeld = escapeDown;
@@ -139,12 +249,11 @@ public class GameLoop extends AnimationTimer {
 
         // ── Pause: freeze gameplay and show the pause overlay ─────────────
         if (stateManager.isPaused()) {
-            pauseState.enter();
             if (inputHandler.closeMap()) {
                 if (!escHeld) {
                     if (tempMenu.isOptionsOpen()) {
                         tempMenu.closeSettings();
-                    } else {
+                    } else if (tempMenu.escapePause()) {
                         stateManager.resume();
                         tempMenu.reset();
                     }
@@ -166,6 +275,34 @@ public class GameLoop extends AnimationTimer {
             return;
         }
 
+        boolean storyBlocks = storyDirector.blocksGameplay();
+        storyDirector.update(dt,
+                storyBlocks && inputHandler.storyAdvancePressed(),
+                storyBlocks && inputHandler.storySkipPressed());
+        if (storyBlocks || storyDirector.blocksGameplay()) {
+            if (storyDirector.cutsceneActive()) {
+                renderer.renderStoryCutscene(storyDirector, dt);
+            } else if (gameState.getState() == GameState.State.PLATFORMER) {
+                renderer.renderPlatformer(platformerState, canvasW, canvasH);
+                renderer.renderStoryOverlay(storyDirector, dt);
+            } else if (gameState.getState() == GameState.State.LANDING_ANIMATION) {
+                renderer.renderLandingAnimation(shipService.getShip(),
+                        landingAnimationState.getPlanet(), landingAnimationState.getProgress(),
+                        canvasW, canvasH);
+                renderer.renderStoryOverlay(storyDirector, dt);
+            } else if (gameState.getState() == GameState.State.TAKEOFF) {
+                renderer.renderTakeoff(shipService.getShip(), platformerState.getPlanetName(),
+                        takeoffTransitionState.getProgress(), canvasW, canvasH);
+                renderer.renderStoryOverlay(storyDirector, dt);
+            } else {
+                renderer.render(shipService.getShip(), boostService.isActive());
+                renderer.renderStoryOverlay(storyDirector, dt);
+            }
+            inputHandler.clearAllKeyState();
+            inputHandler.clearFrameState();
+            return;
+        }
+
         if (gameState.getState() == GameState.State.LANDING_ANIMATION) {
             landingAnimationState.update(dt);
             Planet planet = landingAnimationState.getPlanet();
@@ -174,6 +311,7 @@ public class GameLoop extends AnimationTimer {
                     planet,
                     landingAnimationState.getProgress(),
                     canvasW, canvasH);
+            renderer.renderStoryOverlay(storyDirector, dt);
             inputHandler.clearFrameState();
             return;
         }
@@ -194,17 +332,20 @@ public class GameLoop extends AnimationTimer {
             renderer.renderPlatformer(
                     platformerState,
                     canvasW, canvasH, dt);
+            renderer.renderStoryOverlay(storyDirector, dt);
             inputHandler.clearFrameState();
             return;
         }
 
         if (gameState.getState() == GameState.State.TAKEOFF) {
             takeoffTransitionState.update(dt);
+            if (stateManager.isRunning()) campaignProgression.advanceAfterTakeoff();
             renderer.renderTakeoff(
                     shipService.getShip(),
                     platformerState.getPlanetName(),
                     takeoffTransitionState.getProgress(),
                     canvasW, canvasH);
+            renderer.renderStoryOverlay(storyDirector, dt);
             inputHandler.clearFrameState();
             return;
         }
@@ -226,26 +367,86 @@ public class GameLoop extends AnimationTimer {
         } else { leaveHeld = false; }
 
         if (!gameState.isRunning()) return;   // destroyed: the frame stays frozen
-
         Ship ship = shipService.getShip();
+        boolean developerMode = !networkService.isClient() && tempMenu.isDeveloperMode();
+        if (!networkService.isClient()) {
+            enemyService.setDeveloperMode(developerMode);
+            if (developerMode) {
+                if (inputHandler.isPressed(KeyCode.T)) teleportToTargetPlanet(ship);
+                if (inputHandler.isPressed(KeyCode.DIGIT1)
+                        || inputHandler.isPressed(KeyCode.NUMPAD1)) {
+                    enemyService.showDeveloperEnemies(ship);
+                }
+                if (inputHandler.isPressed(KeyCode.DIGIT2)
+                        || inputHandler.isPressed(KeyCode.NUMPAD2)) {
+                    enemyService.hideDeveloperEnemies();
+                }
+            }
+        }
+        if (!networkService.isClient() && levelService.getLevel() == 2
+                && (dockingService.controlsLocked() || dockingService.isDocked())) {
+            updatePlanetMotion(dt);
+            Planet mercury = findPlanet("Mercury");
+            if (mercury != null) {
+                dockingService.update(dt, ship, mercury, inputHandler.forwardAxis() > 0);
+            }
+            camera.follow(ship.getX(), ship.getY(), dt);
+            camera.update(dt);
+            renderer.render(ship, false);
+            renderer.renderStoryOverlay(storyDirector, dt);
+            networkService.update(dt, ship, false);
+            inputHandler.clearFrameState();
+            return;
+        }
+        if (!networkService.isClient() && slingshotService.controlsLocked()) {
+            slingshotService.update(dt, ship);
+            String hint = slingshotService.consumeHint();
+            if (!hint.isBlank()) renderer.showHint(hint);
+            camera.follow(ship.getX(), ship.getY(), dt);
+            camera.update(dt);
+            renderer.render(ship, true);
+            var route = slingshotService.route();
+            renderer.renderSlingshotOverlay(route.from(), route.to(),
+                    slingshotService.progress(), canvasW, canvasH);
+            renderer.renderStoryOverlay(storyDirector, dt);
+            networkService.update(dt, ship, true);
+            inputHandler.clearFrameState();
+            return;
+        }
+        if (!networkService.isClient() && warpService.controlsLocked()) {
+            WarpService.UpdateResult transition = warpService.update(dt, ship, camera);
+            if (transition.started() || transition.finished()) {
+                networkService.sendWarpState(transition.started(),
+                        warpService.entryPlanet(), warpService.exitPlanet());
+            }
+            renderWarpFrame(ship, dt);
+            networkService.update(dt, ship, true);
+            inputHandler.clearFrameState();
+            return;
+        }
+
+        if (inputHandler.isChatInputActive()) {
+            if (!networkService.isConnected() || inputHandler.consumeChatCancel()) {
+                inputHandler.endChatInput();
+            } else if (inputHandler.consumeChatSubmit()) {
+                String message = inputHandler.getChatDraft();
+                inputHandler.endChatInput();
+                if (!message.isBlank()) networkService.sendChat(message);
+            }
+        } else if (networkService.isActive() && networkService.isConnected()
+                && inputHandler.isPressed(KeyCode.ENTER)) {
+            inputHandler.beginChatInput();
+        }
 
         // ── 1. Input ──────────────────────────────────────────────────────
 
-        // Shift drives the boost; V redirects existing drift away from danger.
+        double forward = inputHandler.forwardAxis();
+        double strafe = inputHandler.strafeAxis();
         boostService.setHeld(inputHandler.boostKey());
         boolean evasiveDown = inputHandler.evasiveKey();
         if (evasiveDown && !evasiveKeyWasHeld) {
             double angle = enemyService.getThreatAvoidanceAngle(ship);
-            if (Double.isNaN(angle)) {
-                double facing = ship.getAngle();
-                double forward = inputHandler.forwardAxis();
-                double strafe = inputHandler.strafeAxis();
-                double f = forward >= 0 ? forward : forward * PhysicsConfig.REVERSE_POWER;
-                double s = strafe * PhysicsConfig.STRAFE_POWER;
-                double dx = f * Math.cos(facing) - s * Math.sin(facing);
-                double dy = f * Math.sin(facing) + s * Math.cos(facing);
-                angle = Math.hypot(dx, dy) > 1e-6 ? Math.atan2(dy, dx) : facing;
-            }
+            if (Double.isNaN(angle)) angle = ship.getAngle();
             shipService.evasiveDrift(Math.cos(angle), Math.sin(angle));
         }
         evasiveKeyWasHeld = evasiveDown;
@@ -262,7 +463,8 @@ public class GameLoop extends AnimationTimer {
         inputHandler.setCursorHidden(!mapOpen && !overMinimap);
 
         // The MOUSE aims the ship. Not while the map is open or the cursor is on the minimap.
-        if (inputHandler.hasMouse() && !mapOpen && !overMinimap) {
+        if (inputHandler.hasMouse() && !mapOpen && !overMinimap
+                && !inputHandler.isChatInputActive()) {
             double sx = camera.toScreenX(ship.getX());
             double sy = camera.toScreenY(ship.getY());
             double dx = mx - sx;
@@ -274,8 +476,8 @@ public class GameLoop extends AnimationTimer {
 
         // W / A / D (and S) move the ship relative to the way it faces.
         // Called every frame, so the ship slows down by itself when no key is held.
-        shipService.drive(dt, inputHandler.forwardAxis(), inputHandler.strafeAxis());
-        boolean engineOn = inputHandler.forwardAxis() > 0 || boostService.isActive();
+        shipService.drive(dt, forward, strafe);
+        boolean engineOn = forward > 0 || boostService.isActive();
 
         if (inputHandler.brake()) shipService.brake(dt);
 
@@ -296,23 +498,50 @@ public class GameLoop extends AnimationTimer {
             }
         }
 
-        // Right click: switch bullet <-> laser
-        if (inputHandler.isSecondaryMouseJustPressed()) {
+        // Q switches the primary weapon; right mouse locks and launches rockets.
+        if (inputHandler.weaponSwitchPressed()) {
             combatService.toggleWeaponMode();
+        }
+        if (inputHandler.dashPressed()) combatService.tryDash();
+        if (inputHandler.debugResourcesPressed()) shipUpgrades.debugGrant();
+        if (inputHandler.isSecondaryMouseJustPressed() && !overMinimap && !mapOpen) {
+            combatService.onSecondaryPressed(ship);
+        }
+        if (inputHandler.isSecondaryMouseHeld() && !overMinimap && !mapOpen) {
+            combatService.onSecondaryHeld(ship, dt);
+        }
+        if (inputHandler.isSecondaryMouseJustReleased()) {
+            combatService.onSecondaryReleased(ship);
         }
 
 
-        // Development controls: L and P change the level at any time.
+        // Development controls: L and P change the level in or out of Developer Mode.
         if (!networkService.isClient()) {
             if (inputHandler.levelUp()) {
                 if (!levelUpHeld) {
+                    int previousLevel = levelService.getLevel();
                     levelService.levelUp();
+                    int newLevel = levelService.getLevel();
+                    if (newLevel > previousLevel) {
+                        shipUpgrades.grantLevelResources(newLevel);
+                        if (newLevel < 2 || newLevel > 3) {
+                            publishStoryEvent(new StoryEvents.LevelEntered(newLevel));
+                        }
+                    }
                     levelUpHeld = true;
                 }
             } else { levelUpHeld = false; }
 
             if (inputHandler.levelDown()) {
-                if (!levelDownHeld) { levelService.levelDown(); levelDownHeld = true; }
+                if (!levelDownHeld) {
+                    int previousLevel = levelService.getLevel();
+                    levelService.levelDown();
+                    int newLevel = levelService.getLevel();
+                    if (newLevel < previousLevel) {
+                        shipUpgrades.removeLevelResources(previousLevel);
+                    }
+                    levelDownHeld = true;
+                }
             } else { levelDownHeld = false; }
         }
 
@@ -329,33 +558,42 @@ public class GameLoop extends AnimationTimer {
         } else { escHeld = false; }
 
         // ── 2. Move planets ───────────────────────────────────────────────
-        for (Planet p : planets) {
-            if (p instanceof Moon m) {
-                m.updateAroundEarth(dt);
-            } else {
-                orbitalMechanics.update(p, dt);
-            }
-            if (p.getGate() != null) {
-                p.getGate().update(
-                        p.getX(), p.getY(),
-                        shipService.getShip().getX(),
-                        shipService.getShip().getY());
-            }
-        }
+        updatePlanetMotion(dt);
 
         // ── 3. Ship physics ───────────────────────────────────────────────
         List<CelestialBody> bodies = new ArrayList<>();
         bodies.add(star);
         bodies.addAll(planets);
         shipService.update(bodies, dt);
+        if (!networkService.isClient() && levelService.getLevel() == 2) {
+            Planet mercury = findPlanet("Mercury");
+            if (mercury != null) {
+                dockingService.update(dt, ship, mercury, false);
+                researchObjective.update(dt, ship, mercury);
+            }
+        }
 
         // ── 4. Co-op: apply what the partner sent, publish where we are ───
         networkService.update(dt, ship, engineOn);
 
         // ── 5. Weapons, then asteroids (both AFTER the ships moved) ───────
-        combatService.update(dt, ship);
-        enemyService.update(dt, ship);
-        asteroidService.update(dt, ship);
+        boolean safeToRegenerate = !enemyService.hasEnemyWithin(
+                ship, PhysicsConfig.HEALTH_REGEN_SAFE_RANGE);
+        combatService.update(dt, ship, safeToRegenerate);
+        // half of the smaller screen side, in world units: bosses use it to stay in frame
+        enemyService.update(dt, ship,
+                Math.min(camera.getScreenW(), camera.getScreenH()) / (2.0 * camera.getZoom()));
+        if (enemyService.consumeSectorCleared()) {
+            int level = levelService.getLevel();
+            if (level >= 1 && level <= 7 && level != 2) {
+                publishStoryEvent(new StoryEvents.SectorCleared(level));
+                renderer.showHint("Sector clear. Land on "
+                        + levelService.getTargetPlanet() + " (F at the gate)");
+            }
+        }
+        asteroidService.update(dt, ship,
+                !enemyService.hasEnemyWithin(
+                        ship, PhysicsConfig.HEALTH_REGEN_SAFE_RANGE));
 
         if (ship.getHealth() <= 0) {
             destroyShip(ship, enemyService.killedPlayer()
@@ -393,9 +631,40 @@ public class GameLoop extends AnimationTimer {
                 || AsteroidService.isInsideBelt(ship.getX(), ship.getY());
         camera.setZoomLock(zoomLock, PhysicsConfig.CAMERA_LOCK_ZOOM);
         camera.update(dt);
+        campaignProgression.publishPlanetArrivalWhenVisible();
+
+        if (!networkService.isClient()) {
+            slingshotService.update(dt, ship);
+            String hint = slingshotService.consumeHint();
+            if (!hint.isBlank()) renderer.showHint(hint);
+            if (slingshotService.controlsLocked()) {
+                inputHandler.clearAllKeyState();
+                renderer.render(ship, engineOn);
+                var route = slingshotService.route();
+                renderer.renderSlingshotOverlay(route.from(), route.to(),
+                        slingshotService.progress(), canvasW, canvasH);
+                renderer.renderStoryOverlay(storyDirector, dt);
+                networkService.update(dt, ship, engineOn);
+                inputHandler.clearFrameState();
+                return;
+            }
+            WarpService.UpdateResult transition = warpService.update(dt, ship, camera);
+            if (transition.started() || transition.finished()) {
+                networkService.sendWarpState(transition.started(),
+                        warpService.entryPlanet(), warpService.exitPlanet());
+            }
+            if (warpService.controlsLocked()) {
+                inputHandler.clearAllKeyState();
+                renderWarpFrame(ship, dt);
+                networkService.update(dt, ship, true);
+                inputHandler.clearFrameState();
+                return;
+            }
+        }
 
         Planet nearbyGate = renderer.getNearbyPlanetGate(ship);
         if (nearbyGate != null && inputHandler.landPressed()) {
+            publishStoryEvent(new StoryEvents.PlanetLanded(nearbyGate.getName()));
             landingAnimationState.enter(
                     nearbyGate, SpaceReturnPoint.from(nearbyGate, ship));
             inputHandler.clearFrameState();
@@ -403,11 +672,69 @@ public class GameLoop extends AnimationTimer {
         }
 
         // ── 8. Render ─────────────────────────────────────────────────────
-        renderer.render(ship, engineOn);
+        if (networkService.isClient() && clientWarpVisual) {
+            clientWarpElapsed += dt;
+            renderer.renderWarpTunnel(Math.min(1, clientWarpElapsed / 5.6));
+            renderer.renderWarpOverlay(WarpService.Phase.TUNNEL,
+                    Math.min(1, clientWarpElapsed / 5.6), canvasW, canvasH);
+        } else {
+            renderer.render(ship, engineOn);
+        }
+        renderer.renderStoryOverlay(storyDirector, dt);
 
         // ── 9. Clear one-frame input flags ────────────────────────────────
         inputHandler.clearFrameState();
     }
+
+    private void updatePlanetMotion(double dt) {
+        for (Planet p : planets) {
+            if (p instanceof Moon m) {
+                m.updateAroundEarth(dt);
+            } else if (!levelService.hasJupiterRouteUnlocked()
+                    || !(p.getName().equalsIgnoreCase("Jupiter")
+                    || p.getName().equalsIgnoreCase("Saturn"))) {
+                orbitalMechanics.update(p, dt);
+            }
+            if (p.getGate() != null) {
+                p.getGate().update(
+                        p.getX(), p.getY(),
+                        shipService.getShip().getX(),
+                        shipService.getShip().getY());
+            }
+        }
+    }
+
+    private void teleportToTargetPlanet(Ship ship) {
+        Planet target = findPlanet(levelService.getTargetPlanet());
+        if (target == null) return;
+
+        double gateOffsetX = target.getGate() == null
+                ? target.getRadius() + PhysicsConfig.PLANET_GATE_OFFSET
+                : target.getGate().getOffsetX();
+        double gateOffsetY = target.getGate() == null ? 0 : target.getGate().getOffsetY();
+        double gateNudge = target.getGate() == null ? 8
+                : target.getGate().getCollisionRadius() + PhysicsConfig.PLANET_GATE_NUDGE_MARGIN;
+        ship.setX(target.getX() + gateOffsetX + gateNudge);
+        ship.setY(target.getY() + gateOffsetY);
+        ship.setVx(0);
+        ship.setVy(0);
+        ship.setAngle(Math.PI);
+        camera.follow(ship.getX(), ship.getY(), 0);
+    }
+
+    private void renderWarpFrame(Ship ship, double dt) {
+        camera.follow(ship.getX(), ship.getY(), dt);
+        camera.update(dt);
+        if (warpService.phase() == WarpService.Phase.TUNNEL) {
+            renderer.renderWarpTunnel(warpService.tunnelProgress());
+        } else {
+            renderer.render(ship, true);
+        }
+        renderer.renderWarpOverlay(warpService.phase(), warpService.progress(),
+                canvasW, canvasH);
+        renderer.renderStoryOverlay(storyDirector, dt);
+    }
+
 
     // One place for every death: tell the partner, pause, draw a last frame with the overlay
     private void destroyShip(Ship ship, String message) {
@@ -423,5 +750,9 @@ public class GameLoop extends AnimationTimer {
         double dx = ship.getX() - tx;
         double dy = ship.getY() - ty;
         return Math.sqrt(dx * dx + dy * dy);
+    }
+
+    private void publishStoryEvent(Object event) {
+        if (!networkService.isClient()) eventPublisher.publishEvent(event);
     }
 }

@@ -24,6 +24,11 @@ public class PlatformerPlayer {
     private double invincibilityTimer;
     private double flashTimer;
     private boolean flashVisible = true;
+    private boolean crouching;
+    private boolean jetpacking;
+
+    // Animation state
+    private double walkTimer;
 
     public PlatformerPlayer(double x, double y) {
         this.x = x;
@@ -44,6 +49,13 @@ public class PlatformerPlayer {
         } else {
             flashTimer = 0;
             flashVisible = true;
+        }
+
+        // Advance walk cycle proportional to horizontal speed while grounded.
+        if (grounded && Math.abs(vx) > 5.0) {
+            walkTimer += dt * (Math.abs(vx) / 140.0) * 10.0;
+        } else {
+            walkTimer = 0;
         }
     }
 
@@ -70,8 +82,10 @@ public class PlatformerPlayer {
     }
 
     public void respawnAtStart() {
+        int currentHealth = health;
         reset(PhysicsConfig.PLATFORMER_START_X,
                 PhysicsConfig.PLATFORMER_START_Y);
+        health = currentHealth;
     }
 
     public void moveX(double amount) {
@@ -99,8 +113,16 @@ public class PlatformerPlayer {
     public double getHealthFraction() {
         return (double) health / PhysicsConfig.PLATFORMER_PLAYER_MAX_HEALTH;
     }
+    public int heal(int amount) {
+        if (amount <= 0) return 0;
+        int previous = health;
+        health = Math.min(PhysicsConfig.PLATFORMER_PLAYER_MAX_HEALTH, health + amount);
+        return health - previous;
+    }
     public boolean isInvincible() { return invincibilityTimer > 0; }
     public boolean isFlashVisible() { return flashVisible; }
+    public double getWalkTimer() { return walkTimer; }
+    public boolean isJetpacking() { return jetpacking; }
 
     public void setX(double x) { this.x = x; }
     public void setY(double y) { this.y = y; }
@@ -115,8 +137,7 @@ public class PlatformerPlayer {
     public void setJumpBufferTimer(double timer) { jumpBufferTimer = timer; }
     public void setProjectileCooldown(double timer) { projectileCooldown = timer; }
     public void setJumping(boolean jumping) { this.jumping = jumping; }
-
-    private boolean crouching;
+    public void setJetpacking(boolean jetpacking) { this.jetpacking = jetpacking; }
 
     public boolean isCrouching() { return crouching; }
     public void setCrouching(boolean crouching) {
@@ -143,5 +164,7 @@ public class PlatformerPlayer {
         invincibilityTimer = 0;
         flashTimer = 0;
         flashVisible = true;
+        walkTimer = 0;
+        jetpacking = false;
     }
 }

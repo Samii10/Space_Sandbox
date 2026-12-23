@@ -3,7 +3,6 @@ package project.aoop.space_sandbox.render;
 import javafx.scene.canvas.GraphicsContext;
 import javafx.scene.paint.Color;
 import javafx.scene.paint.CycleMethod;
-import javafx.scene.paint.LinearGradient;
 import javafx.scene.paint.RadialGradient;
 import javafx.scene.paint.Stop;
 import javafx.scene.text.Font;
@@ -15,11 +14,16 @@ import project.aoop.space_sandbox.camera.GameCamera;
 import project.aoop.space_sandbox.entity.Planet;
 import project.aoop.space_sandbox.entity.Ship;
 import project.aoop.space_sandbox.entity.ShipGeometry;
+import project.aoop.space_sandbox.service.CombatService;
 import project.aoop.space_sandbox.service.LevelService;
 import project.aoop.space_sandbox.service.NavigationService;
+import project.aoop.space_sandbox.service.ShipStats;
+import project.aoop.space_sandbox.service.ShipUpgradeService;
+import project.aoop.space_sandbox.service.ResearchObjective;
+import project.aoop.space_sandbox.story.StoryState;
 
-import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 @Component
 public class HUDRenderer {
@@ -29,33 +33,32 @@ public class HUDRenderer {
     private final GameCamera       camera;
     private final LevelService     levelService;
     private final NavigationService navigationService;
+    private final CombatService combatService;
+    private final ShipStats shipStats;
+    private final ShipUpgradeService upgrades;
+    private final StoryState storyState;
+    private final ResearchObjective researchObjective;
 
     public HUDRenderer(GameCamera camera, LevelService levelService,
-                       NavigationService navigationService) {
+                       NavigationService navigationService, CombatService combatService,
+                       ShipStats shipStats, ShipUpgradeService upgrades,
+                       StoryState storyState, ResearchObjective researchObjective) {
         this.camera            = camera;
         this.levelService      = levelService;
         this.navigationService = navigationService;
+        this.combatService = combatService;
+        this.shipStats = shipStats;
+        this.upgrades = upgrades;
+        this.storyState = storyState;
+        this.researchObjective = researchObjective;
     }
 
     public void render(GraphicsContext gc, Ship ship, List<Planet> planets) {
+        gc.save();
         drawLevelPanel(gc);
         drawTargetArrow(gc, ship, planets);
-        drawSpeedBar(gc, ship);
-        drawZoomCounter(gc);
-    }
-
-    private void drawZoomCounter(GraphicsContext gc) {
-        double x = camera.getScreenW() - 208;
-        double y = 206;
-        gc.setFill(Color.color(0, 0, 0, 0.62));
-        gc.fillRoundRect(x, y, 92, 26, 7, 7);
-        gc.setStroke(Color.color(0.3, 1, 0.8, 0.4));
-        gc.strokeRoundRect(x, y, 92, 26, 7, 7);
-        gc.setFill(ACCENT);
-        gc.setFont(Font.font("Courier New", FontWeight.BOLD, 11));
-        gc.setTextAlign(TextAlignment.CENTER);
-        gc.fillText(String.format(java.util.Locale.ROOT, "ZOOM %.1fx", camera.getZoomRatio()), x + 46, y + 17);
-        gc.setTextAlign(TextAlignment.LEFT);
+        drawShipStatus(gc, ship);
+        gc.restore();
     }
 
     // ── helpers ────────────────────────────────────────────────────────────
@@ -66,104 +69,59 @@ public class HUDRenderer {
         return t.getLayoutBounds().getWidth();
     }
 
-    private void drawCorner(GraphicsContext gc, double x, double y, double dx, double dy, double len) {
-        gc.strokeLine(x, y, x + dx * len, y);
-        gc.strokeLine(x, y, x, y + dy * len);
-    }
-
-    // Planet name gulo panel-er width onujayi line-e bhag kore
-    private List<String> wrapNames(List<String> names, Font f, double maxW) {
-        List<String> lines = new ArrayList<>();
-        StringBuilder cur = new StringBuilder();
-        for (String n : names) {
-            String test = cur.length() == 0 ? n : cur + "  " + n;
-            if (textWidth(test, f) > maxW && cur.length() > 0) {
-                lines.add(cur.toString());
-                cur = new StringBuilder(n);
-            } else {
-                cur = new StringBuilder(test);
-            }
-        }
-        if (cur.length() > 0) lines.add(cur.toString());
-        return lines;
-    }
-
     // ── Level panel (top-left) ─────────────────────────────────────────────
 
     private void drawLevelPanel(GraphicsContext gc) {
-        double x = 14, y = 14, pw = 240;
+        double x = 14, y = 14;
+        double width = 264;
+        boolean researching = levelService.getLevel() == 2;
+        double height = researching ? 146 : 112;
 
-        Font listFont = Font.font("Courier New", 10);
-        List<String> lines = wrapNames(
-                new ArrayList<>(levelService.getAccessiblePlanets()), listFont, pw - 32);
-
-        double ph = 66 + lines.size() * 14 + 42;
-
-        // background + soft glow
-        gc.setFill(Color.color(0, 0, 0.05, 0.82));
-        gc.fillRoundRect(x, y, pw, ph, 14, 14);
-
-        RadialGradient glow = new RadialGradient(0, 0, x + 40, y + 30, pw * 0.8, false,
-                CycleMethod.NO_CYCLE,
-                new Stop(0.0, Color.color(0.08, 0.2, 0.25, 0.45)),
-                new Stop(1.0, Color.color(0, 0, 0, 0)));
-        gc.setFill(glow);
-        gc.fillRoundRect(x, y, pw, ph, 14, 14);
-
-        // border + teal corner brackets
-        gc.setStroke(Color.color(1, 1, 1, 0.10));
-        gc.setLineWidth(1);
-        gc.strokeRoundRect(x, y, pw, ph, 14, 14);
-
-        gc.setStroke(Color.color(0.3, 1, 0.8, 0.6));
-        gc.setLineWidth(1.5);
-        drawCorner(gc, x + 6,      y + 6,      1,  1, 12);
-        drawCorner(gc, x + pw - 6, y + ph - 6, -1, -1, 12);
-
-        // small heading
+        drawPanel(gc, x, y, width, height);
         gc.setTextAlign(TextAlignment.LEFT);
-        gc.setFont(Font.font("Courier New", 9));
-        gc.setFill(Color.color(1, 1, 1, 0.35));
-        gc.fillText("SHIP LEVEL", x + 18, y + 24);
-
-        // big level text
-        Font lvlFont = Font.font("Courier New", FontWeight.BOLD, 24);
-        String lvl = "LEVEL " + levelService.getLevel();
-        gc.setFont(lvlFont);
+        gc.setFont(Font.font("Courier New", FontWeight.BOLD, 15));
         gc.setFill(ACCENT);
-        gc.fillText(lvl, x + 18, y + 50);
+        gc.fillText(String.format(Locale.ROOT, "LEVEL %02d", levelService.getLevel()), x + 14, y + 27);
 
-        // fading accent underline
-        double uw = Math.max(textWidth(lvl, lvlFont), 90);
-        LinearGradient line = new LinearGradient(x + 18, 0, x + 18 + uw, 0, false,
-                CycleMethod.NO_CYCLE,
-                new Stop(0.0, Color.color(0.3, 1, 0.8, 0.8)),
-                new Stop(1.0, Color.color(0.3, 1, 0.8, 0)));
-        gc.setStroke(line);
-        gc.setLineWidth(1.5);
-        gc.strokeLine(x + 18, y + 57, x + 18 + uw, y + 57);
+        gc.setStroke(Color.color(1, 1, 1, 0.18));
+        gc.strokeLine(x + 14, y + 38, x + width - 14, y + 38);
+        gc.setTextAlign(TextAlignment.LEFT);
+        gc.setFont(Font.font("Courier New", FontWeight.BOLD, 12));
+        gc.setFill(Color.web("#ffca65"));
+        gc.fillText("SCRAP  " + upgrades.getScrap(), x + 14, y + 59);
+        gc.setFill(Color.web("#65e5ff"));
+        gc.fillText("CORES  " + upgrades.getAlienCores(), x + 146, y + 59);
 
-        // unlocked planets
-        gc.setFont(listFont);
-        gc.setFill(Color.color(0.7, 0.9, 1, 0.6));
-        double ly = y + 74;
-        for (String line1 : lines) {
-            gc.fillText(line1, x + 18, ly);
-            ly += 14;
+        drawEarthShield(gc, x + 14, y + 80, width - 28);
+        if (researching) {
+            int total = researchObjective.totalCount();
+            int collected = researchObjective.collectedCount();
+            gc.setFont(Font.font("Courier New", FontWeight.BOLD, 11));
+            gc.setFill(Color.web("#ffbf4a"));
+            gc.fillText("RESEARCH", x + 14, y + 117);
+            gc.setTextAlign(TextAlignment.RIGHT);
+            gc.setFill(Color.WHITE);
+            gc.fillText(collected + " / " + total, x + width - 14, y + 117);
+            gc.setTextAlign(TextAlignment.LEFT);
+            drawMeter(gc, x + 14, y + 126, width - 28, 7,
+                    total == 0 ? 0 : (double) collected / total,
+                    Color.web("#ffbf4a"));
         }
+    }
 
-        gc.setFill(levelService.hasLaser() ? Color.color(1, 0.27, 0.27, 0.9)
-                : Color.color(1, 0.72, 0.38, 0.9));
-        gc.setFont(Font.font("Courier New", FontWeight.BOLD, 10));
-        String laserStatus = levelService.hasLaser() ? "⚡ LASER UNLOCKED"
-                : levelService.getLevel() >= LevelService.LASER_LEVEL
-                ? "DEFEAT JUPITER WARDEN FOR LASER" : "LASER REWARD: JUPITER WARDEN";
-        gc.fillText(laserStatus, x + 18, ly + 4);
-
-        gc.setFill(Color.color(1, 1, 1, 0.65));
-        gc.setFont(Font.font("Courier New", FontWeight.BOLD, 9));
-        gc.fillText("L: UPGRADE LEVEL   P: DEGRADE",
-                x + 18, ly + 20);
+    private void drawEarthShield(GraphicsContext gc, double x, double y, double width) {
+        int shield = storyState.earthShield();
+        gc.setFont(Font.font("Courier New", FontWeight.BOLD, 11));
+        gc.setFill(Color.WHITE);
+        gc.fillText("EARTH SHIELD", x, y);
+        gc.setTextAlign(TextAlignment.RIGHT);
+        gc.setFill(Color.web(shield > 0 ? "#ff6376" : "#a8b7cc"));
+        gc.fillText(shield + "%", x + width, y);
+        gc.setTextAlign(TextAlignment.LEFT);
+        gc.setFill(Color.color(1, 1, 1, 0.22));
+        gc.fillRoundRect(x, y + 7, width, 7, 7, 7);
+        gc.setFill(Color.web("#ff536b"));
+        gc.fillRoundRect(x, y + 7, width * Math.clamp(shield / 100.0, 0, 1), 7, 7, 7);
     }
 
     // ── Target arrow ───────────────────────────────────────────────────────
@@ -352,42 +310,86 @@ public class HUDRenderer {
         }
     }
 
-    // ── Speed bar (bottom center) ──────────────────────────────────────────
+    // ── Ship systems panel (bottom-right) ──────────────────────────────────
 
-    private void drawSpeedBar(GraphicsContext gc, Ship ship) {
-        double cx = camera.getScreenW() / 2;
-        double bw = 190, bh = 34;
-        double bx = cx - bw / 2;
-        double by = camera.getScreenH() - 16 - bh;
-
-        gc.setFill(Color.color(0, 0, 0.05, 0.8));
-        gc.fillRoundRect(bx, by, bw, bh, 17, 17);
-        gc.setStroke(Color.color(0.3, 1, 0.8, 0.35));
-        gc.setLineWidth(1);
-        gc.strokeRoundRect(bx, by, bw, bh, 17, 17);
-
-        // speed fill line along the bottom edge (max ~ 100 u/s)
-        double frac = Math.max(0, Math.min(1, ship.getSpeed() / 100.0));
-        double fw   = (bw - 30) * frac;
-        gc.setStroke(Color.color(0.3, 1, 0.8, 0.8));
-        gc.setLineWidth(2);
-        gc.strokeLine(bx + 15, by + bh - 4, bx + 15 + fw, by + bh - 4);
+    private void drawShipStatus(GraphicsContext gc, Ship ship) {
+        double width = Math.min(264, Math.max(220, camera.getScreenW() * 0.34));
+        double height = 140;
+        double x = camera.getScreenW() - width - 14;
+        double y = camera.getScreenH() - height - 14;
+        drawPanel(gc, x, y, width, height);
 
         gc.setTextAlign(TextAlignment.LEFT);
-        gc.setFont(Font.font("Courier New", FontWeight.BOLD, 10));
-        gc.setFill(Color.color(1, 1, 1, 0.4));
-        gc.fillText("SPD", bx + 16, by + 20);
-
-        gc.setTextAlign(TextAlignment.CENTER);
-        gc.setFont(Font.font("Courier New", FontWeight.BOLD, 15));
-        gc.setFill(ACCENT);
-        gc.fillText(String.format("%.2f", ship.getSpeed()), cx + 4, by + 21);
-
+        gc.setFont(Font.font("Courier New", FontWeight.BOLD, 13));
+        gc.setFill(Color.WHITE);
+        gc.fillText("SHIP", x + 14, y + 23);
         gc.setTextAlign(TextAlignment.RIGHT);
-        gc.setFont(Font.font("Courier New", 10));
-        gc.setFill(Color.color(1, 1, 1, 0.4));
-        gc.fillText("u/s", bx + bw - 16, by + 20);
+        gc.setFill(Color.web("#75c9ff"));
+        gc.fillText(String.format(Locale.ROOT, "ARMOR %d%%",
+                (int) Math.round(shipStats.getDamageReduction() * 100)),
+                x + width - 14, y + 23);
 
+        double barX = x + 14;
+        double barW = width - 28;
+        double limit = shipStats.getTopSpeed();
+        double speed = ship.getSpeed();
         gc.setTextAlign(TextAlignment.LEFT);
+        gc.setFont(Font.font("Courier New", FontWeight.BOLD, 11));
+        gc.setFill(Color.color(1, 1, 1, 0.92));
+        gc.fillText("SPEED", barX, y + 47);
+        gc.setTextAlign(TextAlignment.RIGHT);
+        gc.setFill(ACCENT);
+        gc.fillText(String.format(Locale.ROOT, "%.0f / %.0f u/s", speed, limit),
+                x + width - 14, y + 47);
+        drawMeter(gc, barX, y + 53, barW, 7, speed / Math.max(1, limit), ACCENT);
+
+        double maxShield = combatService.getShieldMax();
+        gc.setTextAlign(TextAlignment.LEFT);
+        gc.setFill(Color.color(1, 1, 1, 0.92));
+        gc.fillText("SHIELD", barX, y + 77);
+        gc.setTextAlign(TextAlignment.RIGHT);
+        gc.setFill(maxShield > 0 ? Color.web("#55d8ff") : Color.web("#7f8a9b"));
+        gc.fillText(maxShield > 0
+                        ? String.format(Locale.ROOT, "%.0f / %.0f",
+                                combatService.getShield(), maxShield)
+                        : "OFFLINE",
+                x + width - 14, y + 77);
+        drawMeter(gc, barX, y + 83, barW, 7,
+                maxShield <= 0 ? 0 : combatService.getShieldFraction(),
+                Color.web("#55d8ff"));
+
+        double health = Math.clamp(ship.getHealth() / (double) shipStats.getMaxHull(), 0, 1);
+        Color hullColor = health > 0.5 ? Color.web("#72f0a4")
+                : health > 0.25 ? Color.web("#ffd166") : Color.web("#ff6258");
+        if (health <= 0.25) {
+            hullColor = Color.color(1.0, 0.32, 0.28,
+                    0.72 + 0.28 * Math.sin(System.nanoTime() / 1e9 * 7));
+        }
+        gc.setTextAlign(TextAlignment.LEFT);
+        gc.setFont(Font.font("Courier New", FontWeight.BOLD, 11));
+        gc.setFill(Color.WHITE);
+        gc.fillText("HULL", barX, y + 107);
+        gc.setTextAlign(TextAlignment.RIGHT);
+        gc.setFill(hullColor);
+        gc.fillText(ship.getHealth() + " / " + shipStats.getMaxHull(), x + width - 14, y + 107);
+        drawMeter(gc, barX, y + 114, barW, 8, health, hullColor);
+    }
+
+    private void drawPanel(GraphicsContext gc, double x, double y, double width, double height) {
+        gc.setFill(Color.color(0.015, 0.025, 0.045, 0.94));
+        gc.fillRoundRect(x, y, width, height, 8, 8);
+        gc.setStroke(Color.color(0.68, 0.82, 0.96, 0.38));
+        gc.setLineWidth(1);
+        gc.strokeRoundRect(x, y, width, height, 8, 8);
+        gc.setFill(ACCENT);
+        gc.fillRect(x, y + 10, 3, 24);
+    }
+
+    private void drawMeter(GraphicsContext gc, double x, double y, double w, double h,
+                           double ratio, Color color) {
+        gc.setFill(Color.color(1, 1, 1, 0.14));
+        gc.fillRoundRect(x, y, w, h, h, h);
+        gc.setFill(color);
+        gc.fillRoundRect(x, y, w * Math.clamp(ratio, 0, 1), h, h, h);
     }
 }

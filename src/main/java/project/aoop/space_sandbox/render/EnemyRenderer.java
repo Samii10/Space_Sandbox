@@ -193,8 +193,14 @@ public class EnemyRenderer {
             case BOSS_MID   -> drawDreadnought(gc, e, p, t);
             case BOSS_FINAL -> drawAnnihilator(gc, e, p, t);
         }
-        if (e.getKind() == EnemyKind.BOSS_FINAL && e.areShieldsEnabled()) {
-            drawShieldPieces(gc, e);
+        if (e.getKind() == EnemyKind.BOSS_FINAL) {
+            if (e.areShieldsEnabled() && !e.isExposed()) drawShieldPieces(gc, e);
+            if (e.isExposed()) {
+                double pulse = 0.5 + 0.5 * Math.sin(t * 14);
+                gc.setStroke(Color.color(1.0, 0.92, 0.65, 0.45 + 0.4 * pulse));
+                gc.setLineWidth(0.5);
+                gc.strokeOval(-24, -24, 48, 48);
+            }
         }
 
         gc.restore();
@@ -234,13 +240,18 @@ public class EnemyRenderer {
     // ═════════════════════════════════════════════════════════════════════
 
     private void drawGrunt(GraphicsContext gc, EnemyShip e, Pal p, double t) {
-        if (e.isThrusting()) flame(gc, p, 0, 6.8, 1.0, flicker(t, 4.6, 1.3));
+        drawGruntBody(gc, p, t, e.isThrusting(), e.getMuzzleFlash(), e.getHitFlash());
+    }
+
+    private void drawGruntBody(GraphicsContext gc, Pal p, double t,
+                               boolean thrusting, double muzzleGlow, double hitFlash) {
+        if (thrusting) flame(gc, p, 0, 6.8, 1.0, flicker(t, 4.6, 1.3));
         for (int s = -1; s <= 1; s += 2) gruntWing(gc, p, s);
 
         barrel(gc, 0, -11.0, 0.9, 3.6);                         // nose cannon
         gc.setFill(p.red());
         gc.fillRoundRect(-0.55, -9.9, 1.1, 0.3, 0.12, 0.12);
-        muzzleFlash(gc, p, e.getMuzzleFlash(), 1.0);
+        muzzleFlash(gc, p, muzzleGlow, 1.0);
 
         gruntHullPath(gc);
         gc.setFill(hGrad(DEEP, PLATE, DEEP));
@@ -266,7 +277,7 @@ public class EnemyRenderer {
 
         gc.setFill(Color.web("#050507"));                       // engine mouth + ring
         gc.fillOval(-0.9, 6.2, 1.8, 0.8);
-        gc.setStroke(e.isThrusting() ? p.hot() : p.dark());
+        gc.setStroke(thrusting ? p.hot() : p.dark());
         gc.setLineWidth(0.3);
         gc.strokeOval(-1.05, 6.05, 2.1, 1.0);
 
@@ -281,12 +292,25 @@ public class EnemyRenderer {
         gc.setFill(Color.color(1, 1, 1, 0.35));
         gc.fillOval(-0.5, -4.9, 0.55, 0.9);
 
-        if (e.getHitFlash() > 0.02) {
-            flashColor(gc, e.getHitFlash());
+        if (hitFlash > 0.02) {
+            flashColor(gc, hitFlash);
             for (int s = -1; s <= 1; s += 2) { gruntWingPath(gc, s); gc.fill(); }
             gruntHullPath(gc);
             gc.fill();
         }
+    }
+
+    public void renderGruntCutscene(GraphicsContext gc, double sx, double sy,
+                                    double angleRad, double unit,
+                                    boolean thrusting, double t) {
+        gc.save();
+        gc.translate(sx, sy);
+        gc.rotate(Math.toDegrees(angleRad) + 90.0);
+        gc.scale(unit, unit);
+        gc.setLineJoin(StrokeLineJoin.ROUND);
+        gc.setLineCap(StrokeLineCap.ROUND);
+        drawGruntBody(gc, P_GRUNT, t, thrusting, 0.0, 0.0);
+        gc.restore();
     }
 
     private void gruntWingPath(GraphicsContext gc, double s) {
@@ -686,6 +710,14 @@ public class EnemyRenderer {
         gc.setFill(new RadialGradient(0, 0, 0.5, 0.5, 0.5, true, CycleMethod.NO_CYCLE,
                 new Stop(0.0, tint(p.red(), aura)), new Stop(1.0, tint(p.red(), 0.0))));
         gc.fillOval(-14, -14, 28, 28);
+
+        if (e.getSpiralWindup() > 0) {
+            double w = 1.0 - e.getSpiralWindup() / EnemyShip.SPIRAL_WINDUP;
+            double r = 22 - 14 * w;
+            gc.setStroke(tint(p.hot(), 0.25 + 0.65 * w));
+            gc.setLineWidth(0.3 + 0.6 * w);
+            gc.strokeOval(-r, -r, r * 2, r * 2);
+        }
 
         // orbiting armor shards
         for (int i = 0; i < 4; i++) {

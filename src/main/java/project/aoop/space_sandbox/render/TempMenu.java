@@ -9,8 +9,10 @@ import javafx.scene.text.FontWeight;
 import javafx.scene.text.TextAlignment;
 import org.springframework.stereotype.Component;
 import project.aoop.space_sandbox.input.InputHandler;
+import project.aoop.space_sandbox.service.CombatService;
 import project.aoop.space_sandbox.service.DifficultySettings;
 import project.aoop.space_sandbox.service.GameSession;
+import project.aoop.space_sandbox.service.ShipUpgradeService;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -19,10 +21,36 @@ import java.util.List;
 @Component
 public class TempMenu {
 
-    private enum Screen { MAIN, COOP, OPTIONS, HOSTING, JOINING, PAUSE }
+    private enum Screen { MAIN, COOP, OPTIONS, DEVELOPER, HOSTING, JOINING, PAUSE, PLAYER, SHIP, INVENTORY }
     private enum Action {
-        NEW_GAME, COOP, OPTIONS, EASY, MEDIUM, HARD, HOST, JOIN, BACK, CANCEL, RESUME, MAIN_MENU
+        NEW_GAME, COOP, OPTIONS, EASY, MEDIUM, HARD, HOST, JOIN, BACK, CANCEL, RESUME,
+        MAIN_MENU, PLAYER, SHIP, INVENTORY, UPGRADES, DEVELOPER_MENU, DEVELOPER_MODE
     }
+
+    private static final List<String> OPTION_CONTROLS_LEFT = List.of(
+            "Mouse move — aim ship",
+            "Left click — fire / charge laser / dialogue",
+            "Right click — lock / launch rockets",
+            "Q — switch pulse / laser",
+            "W / ↑ — thrust; W jumps on surface",
+            "A/D, ←/→ — strafe; A/D move on surface",
+            "S / ↓ — reverse; S crouches on surface",
+            "Shift — boost",
+            "Space — brake / advance story",
+            "V — evasive drift");
+    private static final List<String> OPTION_CONTROLS_RIGHT = List.of(
+            "E — dash / skip cutscene",
+            "M — map; click planet to track",
+            "Scroll wheel — zoom",
+            "F — land at an unlocked planet gate",
+            "I — take off after relay",
+            "P — attack surface relay",
+            "Enter — story / co-op chat",
+            "Esc — pause / close map",
+            "K — leave co-op session",
+            "L/P — debug level +/- in space",
+            "F3 — debug resource grant",
+            "H/J — surface test damage / laser");
 
     private record Button(Action action, String label, double x, double y, double w, double h, boolean enabled) {
         boolean contains(double px, double py) {
@@ -33,6 +61,9 @@ public class TempMenu {
     private final GameSession  session;
     private final InputHandler input;
     private final DifficultySettings difficultySettings;
+    private final ShipUpgradeService shipUpgrades;
+    private final ShipUpgradeScreen upgradeScreen;
+    private final CombatService combat;
 
     private Screen  screen   = Screen.MAIN;
     private Screen  optionsReturnScreen = Screen.MAIN;
@@ -41,11 +72,17 @@ public class TempMenu {
     private boolean error    = false;
     private boolean optionsForGame;
     private boolean resumeRequested;
+    private boolean developerMode;
 
-    public TempMenu(GameSession session, InputHandler input, DifficultySettings difficultySettings) {
+    public TempMenu(GameSession session, InputHandler input, DifficultySettings difficultySettings,
+                    ShipUpgradeService shipUpgrades, ShipUpgradeScreen upgradeScreen,
+                    CombatService combat) {
         this.session = session;
         this.input = input;
         this.difficultySettings = difficultySettings;
+        this.shipUpgrades = shipUpgrades;
+        this.upgradeScreen = upgradeScreen;
+        this.combat = combat;
     }
 
     public void reset() {
@@ -75,6 +112,12 @@ public class TempMenu {
     }
 
     public boolean isOptionsOpen() { return screen == Screen.OPTIONS; }
+    public boolean isDeveloperMenuOpen() { return screen == Screen.DEVELOPER; }
+    public boolean isDeveloperMode() { return developerMode; }
+
+    public void closeDeveloperMenu() {
+        if (screen == Screen.DEVELOPER) screen = Screen.MAIN;
+    }
 
     public boolean consumeResumeRequest() {
         boolean requested = resumeRequested;
@@ -86,6 +129,22 @@ public class TempMenu {
         screen = Screen.PAUSE;
         message = "";
         error = false;
+    }
+
+    public boolean isPauseMenuOpen() {
+        return screen == Screen.PAUSE || screen == Screen.PLAYER
+                || screen == Screen.SHIP || screen == Screen.INVENTORY;
+    }
+
+    /** Returns true when Escape should resume gameplay from the pause root. */
+    public boolean escapePause() {
+        switch (screen) {
+            case PLAYER -> screen = Screen.PAUSE;
+            case SHIP, INVENTORY -> screen = Screen.PLAYER;
+            case PAUSE -> { return true; }
+            default -> { return true; }
+        }
+        return false;
     }
 
     // ── input ────────────────────────────────────────────────────────────
@@ -106,10 +165,26 @@ public class TempMenu {
         double mx = input.getMouseX(), my = input.getMouseY();
         for (Button b : pauseButtons(W, H)) {
             if (!b.contains(mx, my)) continue;
-            if (b.action() == Action.RESUME) resume.run();
-            if (b.action() == Action.MAIN_MENU) mainMenu.run();
-            if (b.action() == Action.OPTIONS) openSettingsFromPause();
+            switch (b.action()) {
+                case RESUME -> resume.run();
+                case MAIN_MENU -> mainMenu.run();
+                case OPTIONS -> openSettingsFromPause();
+                case PLAYER -> screen = Screen.PLAYER;
+                case SHIP -> screen = Screen.SHIP;
+                case INVENTORY -> screen = Screen.INVENTORY;
+                case UPGRADES -> upgradeScreen.open();
+                case BACK -> goBack();
+                default -> { }
+            }
             return;
+        }
+    }
+
+    private void goBack() {
+        switch (screen) {
+            case PLAYER -> screen = Screen.PAUSE;
+            case SHIP, INVENTORY -> screen = Screen.PLAYER;
+            default -> screen = Screen.PAUSE;
         }
     }
 
@@ -121,6 +196,8 @@ public class TempMenu {
             case EASY     -> difficultySettings.setDifficulty(DifficultySettings.Difficulty.EASY);
             case MEDIUM   -> difficultySettings.setDifficulty(DifficultySettings.Difficulty.MEDIUM);
             case HARD     -> difficultySettings.setDifficulty(DifficultySettings.Difficulty.HARD);
+            case DEVELOPER_MENU -> screen = Screen.DEVELOPER;
+            case DEVELOPER_MODE -> developerMode = !developerMode;
             case BACK     -> {
                 if (screen == Screen.OPTIONS) {
                     if (optionsForGame) resumeRequested = true;
@@ -133,7 +210,7 @@ public class TempMenu {
             case HOST     -> hostGame();
             case JOIN     -> joinGame();
             case CANCEL   -> { session.cancelCoop(); screen = Screen.COOP; message = ""; }
-            case RESUME, MAIN_MENU -> { }
+            case RESUME, MAIN_MENU, PLAYER, SHIP, INVENTORY, UPGRADES -> { }
         }
     }
 
@@ -172,9 +249,16 @@ public class TempMenu {
 
         switch (screen) {
             case MAIN -> {
-                list.add(new Button(Action.NEW_GAME, "New Game", x, y, bw, bh, true));
-                list.add(new Button(Action.COOP, "Co-op  (unavailable)", x, y + (bh + gap), bw, bh, false));
-                list.add(new Button(Action.OPTIONS, "Options", x, y + 2 * (bh + gap), bw, bh, true));
+                double count = 4;
+                double startY = H * 0.58 - (count * bh + (count - 1) * gap) / 2;
+                double buttonY = startY;
+                list.add(new Button(Action.NEW_GAME, "New Game", x, buttonY, bw, bh, true));
+                buttonY += bh + gap;
+                list.add(new Button(Action.COOP, "Co-op", x, buttonY, bw, bh, true));
+                buttonY += bh + gap;
+                list.add(new Button(Action.OPTIONS, "Options", x, buttonY, bw, bh, true));
+                buttonY += bh + gap;
+                list.add(new Button(Action.DEVELOPER_MENU, "Developer Menu", x, buttonY, bw, bh, true));
             }
             case COOP -> {
                 list.add(new Button(Action.HOST, "Host Game", x, y, bw, bh, true));
@@ -182,19 +266,25 @@ public class TempMenu {
                 list.add(new Button(Action.BACK, "Back", x, y + 2 * (bh + gap), bw, bh, true));
             }
             case OPTIONS -> {
-                double optionW = 160;
+                double optionW = Math.min(132, W * 0.12);
                 double optionGap = 12;
-                double optionsX = (W - (optionW * 3 + optionGap * 2)) / 2;
-                double optionsY = H * 0.58;
+                double optionsX = W * 0.27 - (optionW * 3 + optionGap * 2) / 2;
+                double optionsY = H * 0.68;
                 list.add(new Button(Action.EASY, "Easy", optionsX, optionsY, optionW, bh, true));
                 list.add(new Button(Action.MEDIUM, "Medium", optionsX + optionW + optionGap,
                         optionsY, optionW, bh, true));
                 list.add(new Button(Action.HARD, "Hard", optionsX + (optionW + optionGap) * 2,
                         optionsY, optionW, bh, true));
                 list.add(new Button(Action.BACK, optionsForGame ? "Resume" : "Back",
-                        x, optionsY + bh + gap, bw, bh, true));
+                        x, H * 0.86, bw, bh, true));
             }
-            case PAUSE -> { }
+            case DEVELOPER -> {
+                list.add(new Button(Action.DEVELOPER_MODE,
+                        developerMode ? "Developer Mode: ON" : "Developer Mode: OFF",
+                        x, H * 0.60, bw, bh, true));
+                list.add(new Button(Action.BACK, "Back", x, H * 0.72, bw, bh, true));
+            }
+            case PAUSE, PLAYER, SHIP, INVENTORY -> { }
             case HOSTING, JOINING ->
                     list.add(new Button(Action.CANCEL, "Cancel", x, H * 0.64, bw, bh, true));
         }
@@ -204,7 +294,28 @@ public class TempMenu {
     private List<Button> pauseButtons(double W, double H) {
         double bw = 320, bh = 54, gap = 16;
         double x = W / 2 - bw / 2;
-        double y = H * 0.46;
+        double y = H * 0.38;
+        if (screen == Screen.PLAYER) {
+            return List.of(
+                    new Button(Action.SHIP, "Ship", x, y, bw, bh, true),
+                    new Button(Action.INVENTORY, "Inventory", x, y + bh + gap, bw, bh, true),
+                    new Button(Action.BACK, "Back", x, y + 2 * (bh + gap), bw, bh, true));
+        }
+        if (screen == Screen.SHIP) {
+            return List.of(
+                    new Button(Action.UPGRADES, "Upgrade Ship", x, H * 0.56, bw, bh, true),
+                    new Button(Action.BACK, "Back", x, H * 0.68, bw, bh, true));
+        }
+        if (screen == Screen.INVENTORY) {
+            return List.of(new Button(Action.BACK, "Back", x, H * 0.88, bw, bh, true));
+        }
+        if (screen == Screen.PAUSE && session.isGameActive()) {
+            return List.of(
+                    new Button(Action.RESUME, "Resume", x, y, bw, bh, true),
+                    new Button(Action.PLAYER, "Player", x, y + bh + gap, bw, bh, true),
+                    new Button(Action.OPTIONS, "Options", x, y + 2 * (bh + gap), bw, bh, true),
+                    new Button(Action.MAIN_MENU, "Main Menu", x, y + 3 * (bh + gap), bw, bh, true));
+        }
         return List.of(
                 new Button(Action.RESUME, "Resume", x, y, bw, bh, true),
                 new Button(Action.OPTIONS, "Options", x, y + bh + gap, bw, bh, true),
@@ -219,7 +330,25 @@ public class TempMenu {
 
         gc.setFill(Color.color(1, 1, 1, 0.95));
         gc.setFont(Font.font("Courier New", FontWeight.BOLD, 56));
-        gc.fillText("PAUSED", W / 2, H * 0.30);
+        String title = switch (screen) {
+            case PLAYER -> "PLAYER";
+            case SHIP -> "SHIP SYSTEMS";
+            case INVENTORY -> "INVENTORY";
+            default -> "PAUSED";
+        };
+        gc.fillText(title, W / 2, H * 0.25);
+
+        if (screen == Screen.SHIP) {
+            gc.setFont(Font.font("Courier New", 14));
+            gc.setFill(Color.web("#ffd166"));
+            gc.fillText("SCRAP  " + shipUpgrades.getScrap()
+                    + "     ALIEN CORES  " + shipUpgrades.getAlienCores(), W / 2, H * 0.34);
+            gc.setFont(Font.font("Courier New", 11));
+            gc.setFill(Color.color(1, 1, 1, 0.62));
+            gc.fillText("Spend both resources to improve your ship.", W / 2, H * 0.38);
+        } else if (screen == Screen.INVENTORY) {
+            renderInventory(gc, W, H);
+        }
 
         double mx = input.getMouseX(), my = input.getMouseY();
         for (Button b : pauseButtons(W, H)) {
@@ -238,10 +367,44 @@ public class TempMenu {
         gc.restore();
     }
 
+    private void renderInventory(GraphicsContext gc, double W, double H) {
+        gc.setTextAlign(TextAlignment.LEFT);
+        gc.setFont(Font.font("Courier New", FontWeight.BOLD, 16));
+        gc.setFill(Color.web("#ffd166"));
+        gc.fillText("CARGO", W * 0.32, H * 0.38);
+        gc.setFont(Font.font("Courier New", 14));
+        gc.setFill(Color.color(1, 1, 1, 0.85));
+        gc.fillText("Scrap", W * 0.34, H * 0.44);
+        gc.setTextAlign(TextAlignment.RIGHT);
+        gc.fillText(Integer.toString(shipUpgrades.getScrap()), W * 0.66, H * 0.44);
+
+        gc.setTextAlign(TextAlignment.LEFT);
+        gc.setFill(Color.color(1, 1, 1, 0.85));
+        gc.setFont(Font.font("Courier New", 14));
+        gc.fillText("Alien Cores", W * 0.34, H * 0.49);
+        gc.setTextAlign(TextAlignment.RIGHT);
+        gc.fillText(Integer.toString(shipUpgrades.getAlienCores()), W * 0.66, H * 0.49);
+        gc.setTextAlign(TextAlignment.LEFT);
+        gc.setFill(Color.web("#ffd166"));
+        gc.setFont(Font.font("Courier New", FontWeight.BOLD, 16));
+        gc.fillText("LOADOUT", W * 0.32, H * 0.58);
+        gc.setFont(Font.font("Courier New", 13));
+        gc.setFill(Color.color(1, 1, 1, 0.78));
+        gc.fillText("Primary  ·  " + (combat.isLaserMode() ? "Lance" : "Pulse"),
+                W * 0.34, H * 0.64);
+        gc.fillText("Rockets  ·  " + combat.getRocketCharges() + " / "
+                        + CombatService.ROCKET_MAX_CHARGES,
+                W * 0.34, H * 0.69);
+        gc.fillText("Laser unlocked  ·  " + (shipUpgrades.isLaserUnlocked() ? "Yes" : "No"),
+                W * 0.34, H * 0.74);
+        gc.setTextAlign(TextAlignment.CENTER);
+    }
+
     // ── drawing ──────────────────────────────────────────────────────────
 
     public void render(GraphicsContext gc, double W, double H) {
-        if (screen == Screen.PAUSE) {
+        if (screen == Screen.PAUSE || screen == Screen.PLAYER
+                || screen == Screen.SHIP || screen == Screen.INVENTORY) {
             renderPause(gc, W, H);
             return;
         }
@@ -256,12 +419,9 @@ public class TempMenu {
         gc.fillText("temporary menu", W / 2, H * 0.26 + 26);
 
         if (screen == Screen.OPTIONS) {
-            gc.setFill(Color.color(1, 1, 1, 0.72));
-            gc.setFont(Font.font("Courier New", FontWeight.BOLD, 16));
-            gc.fillText("DIFFICULTY", W / 2, H * 0.42);
-            gc.setFont(Font.font("Courier New", 12));
-            gc.fillText("Hard preserves the original balance; Easy reduces enemy health and damage.",
-                    W / 2, H * 0.45);
+            drawOptionsContent(gc, W, H);
+        } else if (screen == Screen.DEVELOPER) {
+            drawDeveloperContent(gc, W, H);
         }
         drawButtons(gc, W, H);
 
@@ -293,24 +453,38 @@ public class TempMenu {
         gc.restore();
     }
 
-    public void renderSettingsOverlay(GraphicsContext gc, double W, double H) {
-        gc.save();
-        gc.setFill(Color.color(0.01, 0.02, 0.06, 0.82));
-        gc.fillRect(0, 0, W, H);
-        gc.setFill(Color.color(1, 1, 1, 0.95));
-        gc.setTextAlign(TextAlignment.CENTER);
-        gc.setFont(Font.font("Courier New", FontWeight.BOLD, 32));
-        gc.fillText("SETTINGS", W / 2, H * 0.35);
+    private void drawOptionsContent(GraphicsContext gc, double W, double H) {
         gc.setFill(Color.color(1, 1, 1, 0.72));
         gc.setFont(Font.font("Courier New", FontWeight.BOLD, 16));
-        gc.fillText("DIFFICULTY", W / 2, H * 0.42);
-        gc.setFont(Font.font("Courier New", 12));
-        gc.fillText("Easy: 50%  |  Medium: 75%  |  Hard: 100%", W / 2, H * 0.45);
-        drawButtons(gc, W, H);
-        gc.setFill(Color.color(1, 1, 1, 0.50));
-        gc.setFont(Font.font("Courier New", 12));
-        gc.fillText("Press Escape to resume", W / 2, H * 0.82);
-        gc.restore();
+        gc.fillText("DIFFICULTY", W * 0.27, H * 0.42);
+        gc.setFont(Font.font("Courier New", 11));
+        gc.fillText("Changes enemy health and damage", W * 0.27, H * 0.46);
+
+        gc.setTextAlign(TextAlignment.LEFT);
+        gc.setFont(Font.font("Courier New", FontWeight.BOLD, 16));
+        gc.fillText("CONTROLS", W * 0.53, H * 0.42);
+        gc.setFont(Font.font("Courier New", Math.max(9, Math.min(11, W / 110.0))));
+        gc.setFill(Color.color(1, 1, 1, 0.76));
+        double rowHeight = Math.max(14, Math.min(20, H * 0.027));
+        double startY = H * 0.47;
+        for (int i = 0; i < OPTION_CONTROLS_LEFT.size(); i++) {
+            gc.fillText(OPTION_CONTROLS_LEFT.get(i), W * 0.53, startY + i * rowHeight);
+        }
+        for (int i = 0; i < OPTION_CONTROLS_RIGHT.size(); i++) {
+            gc.fillText(OPTION_CONTROLS_RIGHT.get(i), W * 0.76, startY + i * rowHeight);
+        }
+        gc.setTextAlign(TextAlignment.CENTER);
+    }
+
+    private void drawDeveloperContent(GraphicsContext gc, double W, double H) {
+        gc.setFill(Color.web("#ffd166"));
+        gc.setFont(Font.font("Courier New", FontWeight.BOLD, 20));
+        gc.fillText("DEVELOPER MENU", W / 2, H * 0.40);
+        gc.setFill(Color.color(1, 1, 1, 0.78));
+        gc.setFont(Font.font("Courier New", 14));
+        gc.fillText("Enable to start without enemies.", W / 2, H * 0.46);
+        gc.fillText("In space: L/P change level; T teleports; 1/2 show or hide enemies.",
+                W / 2, H * 0.50);
     }
 
     private void drawButtons(GraphicsContext gc, double W, double H) {
@@ -340,6 +514,7 @@ public class TempMenu {
             case EASY -> selected == DifficultySettings.Difficulty.EASY;
             case MEDIUM -> selected == DifficultySettings.Difficulty.MEDIUM;
             case HARD -> selected == DifficultySettings.Difficulty.HARD;
+            case DEVELOPER_MODE -> developerMode;
             default -> false;
         };
     }
