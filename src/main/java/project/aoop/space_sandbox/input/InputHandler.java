@@ -199,44 +199,29 @@ public class InputHandler {
         return r - l;
     }
 
-    public boolean thrustForward() { return forwardAxis() > 0; }
-
     // ── other keys ───────────────────────────────────────────────────────
 
     public boolean brake()     { return is(KeyCode.SPACE);  }
     public boolean boostKey() { return is(KeyCode.SHIFT); }
     public boolean evasiveKey() { return is(KeyCode.V); }
     public boolean evasivePressed() { return isPressed(KeyCode.V); }
-    public boolean debugResourcesPressed() { return isPressed(KeyCode.F3); }
-    public boolean driftKey() { return evasiveKey(); }
+    public boolean developerToolsPressed() {
+        return isPressed(KeyCode.DIGIT0) || isPressed(KeyCode.NUMPAD0);
+    }
     public boolean weaponSwitchPressed() { return isPressed(KeyCode.Q); }
     public boolean dashPressed() { return isPressed(KeyCode.E); }
-    public boolean storySkipPressed() { return pressed.remove(KeyCode.E); }
-    public boolean storyAdvancePressed() {
-        boolean advance = pressed.remove(KeyCode.ENTER)
-                | pressed.remove(KeyCode.SPACE) | mouseJustPressed;
-        if (advance) mouseJustPressed = false;
-        return advance;
-    }
+    public boolean fuelCellPressed() { return isPressed(KeyCode.C); }
     public boolean mapKey()    { return is(KeyCode.M);      }
     public boolean closeMap()  { return is(KeyCode.ESCAPE); }
     public boolean leaveCoop() { return is(KeyCode.K);      }
-    public boolean levelUp()   { return is(KeyCode.L);      }
-    public boolean levelDown() { return is(KeyCode.P);      }
-    public boolean zoomIn()    { return is(KeyCode.EQUALS); }
-    public boolean zoomOut()   { return is(KeyCode.MINUS);  }
-    public boolean shoot()     { return mouseHeld;          }
     public boolean yesKey()    { return is(KeyCode.Y) || is(KeyCode.ENTER); }
     public boolean noKey()     { return is(KeyCode.N) || is(KeyCode.ESCAPE); }
     public boolean platformerLeft() { return isHeld(KeyCode.A); }
     public boolean platformerRight() { return isHeld(KeyCode.D); }
-    public boolean jumpPressed() { return isPressed(KeyCode.W); }
     public boolean jumpHeld() { return isHeld(KeyCode.W); }
-    public boolean jumpReleased() { return isReleased(KeyCode.W); }
     public boolean crouchHeld() { return isHeld(KeyCode.S); }
+    public boolean platformerDashHeld() { return isHeld(KeyCode.E); }
     public boolean attackPressed() { return isPressed(KeyCode.P); }
-    public boolean testDamagePressed() { return isPressed(KeyCode.H); }
-    public boolean testLaserPressed() { return isPressed(KeyCode.J); }
     public boolean takeoffPressed() { return isPressed(KeyCode.I); }
     public boolean landPressed() { return isPressed(KeyCode.F); }
 
@@ -247,7 +232,6 @@ public class InputHandler {
     public boolean isMouseJustReleased()        { return !chatInputActive && mouseJustReleased; }
     public boolean isSecondaryMouseJustPressed(){ return !chatInputActive && secondaryMouseJustPressed; }
     public boolean isSecondaryMouseHeld()       { return !chatInputActive && secondaryMouseHeld; }
-    public boolean isSecondaryMouseJustReleased(){ return !chatInputActive && secondaryMouseJustReleased; }
     public boolean hasMouse()                   { return mouseSeen; }
     public double  getMouseX()                  { return mouseX; }
     public double  getMouseY()                  { return mouseY; }

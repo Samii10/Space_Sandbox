@@ -32,8 +32,6 @@ public class AsteroidWarningRenderer {
     }
 
 
-    public boolean isRestartButtonVisible() { return btnVisible; }
-
     public boolean isRestartButtonHit(double mx, double my) {
         return btnVisible && mx >= btnX && mx <= btnX + btnW
                 && my >= btnY && my <= btnY + btnH;
@@ -51,7 +49,6 @@ public class AsteroidWarningRenderer {
 
         drawHitFlash(gc, W, H);
         drawBeltNotice(gc);
-        drawHullBar(gc, ship, H);
 
         List<AsteroidService.Threat> threats = asteroidService.getThreats();
         if (!threats.isEmpty() && ship.getHealth() > 0) {
@@ -173,27 +170,6 @@ public class AsteroidWarningRenderer {
         gc.strokeRect(7, 7, W - 14, H - 14);
     }
 
-    private void drawHullBar(GraphicsContext gc, Ship ship, double H) {
-        double x = 16, y = H - 40, w = 170, h = 10;
-        double ratio = clamp01(ship.getHealth() / (double) AsteroidService.MAX_HULL);
-
-        gc.setFill(Color.color(0, 0, 0, 0.55));
-        gc.fillRoundRect(x - 8, y - 24, w + 16, 44, 8, 8);
-
-        gc.setTextAlign(TextAlignment.LEFT);
-        gc.setFill(Color.color(1, 1, 1, 0.6));
-        gc.setFont(Font.font("Courier New", 11));
-        gc.fillText("HULL  " + (int) Math.round(ratio * 100) + "%", x, y - 8);
-
-        gc.setFill(Color.color(1, 1, 1, 0.10));
-        gc.fillRoundRect(x, y, w, h, 5, 5);
-
-        Color c = ratio > 0.6 ? Color.color(0.3, 1.0, 0.5, 0.9)
-                : ratio > 0.3 ? Color.color(1.0, 0.85, 0.2, 0.9)
-                : Color.color(1.0, 0.3, 0.2, 0.9);
-        gc.setFill(c);
-        gc.fillRoundRect(x, y, w * ratio, h, 5, 5);
-    }
     private void drawBeltNotice(GraphicsContext gc) {
         if (!asteroidService.isInBelt()) return;
 

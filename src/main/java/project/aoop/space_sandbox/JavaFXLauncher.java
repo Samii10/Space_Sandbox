@@ -2,9 +2,10 @@ package project.aoop.space_sandbox;
 
 import javafx.application.Application;
 import javafx.application.Platform;
+import javafx.geometry.Pos;
 import javafx.scene.Scene;
 import javafx.scene.canvas.Canvas;
-import javafx.scene.layout.Pane;
+import javafx.scene.layout.StackPane;
 import javafx.stage.Stage;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
@@ -28,7 +29,8 @@ public class JavaFXLauncher extends Application {
         double W = 1280, H = 720;
 
         Canvas canvas = new Canvas(W, H);
-        Pane root = new Pane(canvas);
+        StackPane root = new StackPane(canvas);
+        StackPane.setAlignment(canvas, Pos.TOP_LEFT);
 
         GameCamera camera = springContext.getBean(GameCamera.class);
         camera.setScreenSize(W, H);

@@ -9,8 +9,6 @@ import java.util.Arrays;
 @Component
 public class PlayerProfile {
 
-    public record Snapshot(int[] ranks, int scrap, int alienCores, boolean laserUnlocked) {}
-
     private final int[] ranks = new int[UpgradeConfig.NodeId.values().length];
     private int scrap;
     private int alienCores;
@@ -61,22 +59,4 @@ public class PlayerProfile {
         laserUnlocked = false;
     }
 
-    public Snapshot snapshot() { return new Snapshot(ranks.clone(), scrap, alienCores, laserUnlocked); }
-
-    public void restore(Snapshot snapshot) {
-        reset();
-        if (snapshot == null) return;
-        int[] savedRanks = snapshot.ranks();
-        if (savedRanks != null) {
-            for (UpgradeConfig.Definition definition : UpgradeConfig.definitions()) {
-                int index = definition.id().ordinal();
-                if (index < savedRanks.length) {
-                    ranks[index] = Math.max(0, Math.min(definition.maxRank(), savedRanks[index]));
-                }
-            }
-        }
-        scrap = Math.max(0, snapshot.scrap());
-        alienCores = Math.max(0, snapshot.alienCores());
-        laserUnlocked = snapshot.laserUnlocked();
-    }
 }

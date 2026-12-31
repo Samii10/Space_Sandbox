@@ -13,10 +13,22 @@ public final class RoomCode {
     private RoomCode() {}
 
     public static String fromIp(String ipv4) {
-        String[] p = ipv4.split("\\.");
+        if (ipv4 == null) return null;
+        String[] p = ipv4.split("\\.", -1);
         if (p.length != 4) return null;
         long v = 0;
-        for (String part : p) v = (v << 8) | (Integer.parseInt(part) & 0xFF);
+        try {
+            for (String part : p) {
+                if (part.isEmpty() || !part.chars().allMatch(c -> c >= '0' && c <= '9')) {
+                    return null;
+                }
+                int octet = Integer.parseInt(part);
+                if (octet < 0 || octet > 255) return null;
+                v = (v << 8) | octet;
+            }
+        } catch (NumberFormatException e) {
+            return null;
+        }
 
         char[] c = new char[7];                       // 7 x 5 bits = 35 bits >= 32
         for (int i = 6; i >= 0; i--) {

@@ -1,0 +1,109 @@
+reactor:
+  levels:
+    1: { boost-drain: 12, regen-rate: 8, regen-delay: 1.0, dash-cost: 10, dodge-cost: 8, cell-drop-chance: 0.08 }
+    2: { boost-drain: 12, regen-rate: 10, regen-delay: 0.8, dash-cost: 10, dodge-cost: 8, cell-drop-chance: 0.00 }
+    3: { boost-drain: 14, regen-rate: 8, regen-delay: 1.2, dash-cost: 12, dodge-cost: 9, cell-drop-chance: 0.08 }
+    4: { boost-drain: 16, regen-rate: 7, regen-delay: 1.4, dash-cost: 12, dodge-cost: 10, cell-drop-chance: 0.10 }
+    5: { boost-drain: 18, regen-rate: 7, regen-delay: 1.6, dash-cost: 13, dodge-cost: 10, cell-drop-chance: 0.10 }
+    6: { boost-drain: 20, regen-rate: 6, regen-delay: 1.8, dash-cost: 14, dodge-cost: 11, cell-drop-chance: 0.10 }
+    7: { boost-drain: 22, regen-rate: 6, regen-delay: 2.0, dash-cost: 15, dodge-cost: 12, cell-drop-chance: 0.12 }
+    8: { boost-drain: 24, regen-rate: 5, regen-delay: 2.0, dash-cost: 15, dodge-cost: 12, cell-drop-chance: 0.12 }
+  scoop-rate: 10
+  scoop-band: [1.35, 1.9]
+  scoop-max-speed-fraction: 0.4
+  orbit-regen-multiplier: 1.5
+
+levelflow:
+  levels:
+    1:
+      requires: [SPACE_CLEARED, GROUND_CLEARED]
+      relay: true
+    2:
+      requires: [RESEARCH_COMPLETE]
+      relay: true
+    3:
+      requires: [SPACE_CLEARED, GROUND_CLEARED]
+      relay: true
+    4:
+      requires: [SPACE_CLEARED, GROUND_CLEARED]
+      relay: true
+    5:
+      requires: [SPACE_CLEARED, GROUND_CLEARED]
+      relay: true
+    6:
+      requires: [SPACE_CLEARED, GROUND_CLEARED]
+      relay: true
+    7:
+      requires: [SPACE_CLEARED, GROUND_CLEARED]
+      relay: true
+    8:
+      requires: []
+      relay: false
+slingshot:
+  swing-seconds: 2.2
+  periapsis-radius-factor: 1.25
+  locked-planet-pull-zone-factor: 4
+  coast-clearance: 140
+  wrong-side-flash-seconds: 1
+  routes:
+    - id: JUPITER_SATURN
+      from: JUPITER
+      to: SATURN
+      min-level: 5
+      entry-half-angle-deg: 50
+      gate-radius-factor: 2.2
+      min-speed: 180
+      exit-speed: 900
+      coast-seconds: 14
+    - id: URANUS_NEPTUNE
+      from: URANUS
+      to: NEPTUNE
+      min-level: 7
+      entry-half-angle-deg: 45
+      gate-radius-factor: 2.2
+      min-speed: 220
+      exit-speed: 1400
+      coast-seconds: 24
+mercury:
+  station:
+    offset-x: 130
+    offset-y: -35
+    angle: 0
+    capture-radius: 48
+    max-dock-speed: 40
+    dock-time-seconds: 2.6
+    repair-per-second: 16
+    undock-cooldown-seconds: 3
+  research:
+    canister-count: 12
+    seed: 23012
+    first-radius: 190
+    radius-spacing: 24
+    magnet-radius: 120
+    magnet-speed: 140
+    touch-radius: 36
+special-pickup:
+  laser-core-burst-speed: 260
+  laser-core-magnet-delay-seconds: 2.5
+  laser-core-magnet-radius: 260
+  laser-core-magnet-speed: 140
+  laser-core-touch-radius: 36
+warp:
+  charge-seconds: 0.8
+  tunnel-seconds: 4
+  arrive-seconds: 0.8
+  entry-radius-factor: 0.55
+  arrival-speed: 260
+  gates:
+    - id: NEPTUNE_GATE
+      planet: Neptune
+      orbit-angle-deg: 225
+      orbit-radius: 150
+      ring-radius: 82
+      exit-gate-id: EARTH_GATE
+    - id: EARTH_GATE
+      planet: Earth
+      orbit-angle-deg: 135
+      orbit-radius: 180
+      ring-radius: 82
+      exit-gate-id:

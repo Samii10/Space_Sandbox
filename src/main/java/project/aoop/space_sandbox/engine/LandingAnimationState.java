@@ -29,14 +29,17 @@ public class LandingAnimationState {
         this.planet = planet;
         this.returnPoint = returnPoint;
         elapsed = 0;
+        if (!platformerState.prepareEntry(planet, returnPoint)) {
+            this.planet = null;
+            this.returnPoint = null;
+            return;
+        }
         stateManager.enterLandingAnimation();
     }
 
     public void update(double dt) {
         elapsed = Math.min(DURATION, elapsed + dt);
-        if (elapsed >= DURATION) {
-            platformerState.enter(planet, returnPoint);
-        }
+        if (elapsed >= DURATION) platformerState.applyPreparedEntry();
     }
 
     public double getProgress() {

@@ -6,10 +6,9 @@ import javafx.scene.text.Font;
 import javafx.scene.text.FontWeight;
 import javafx.scene.text.TextAlignment;
 import org.springframework.stereotype.Component;
-import project.aoop.space_sandbox.config.PhysicsConfig;
 import project.aoop.space_sandbox.service.BoostService;
 
-/** Evasive-thrust fuel bar, centred above the speed bar. */
+/** Afterburner fuel and control status panel. */
 @Component
 public class BoostHudRenderer {
 
@@ -19,41 +18,50 @@ public class BoostHudRenderer {
         this.boost = boost;
     }
 
-    public void render(GraphicsContext gc, double W, double H) {
-        double bw = 160, bh = 8;
-        double x = W / 2 - bw / 2;
-        double y = H - 70;
-
+    public void render(GraphicsContext gc, double width, double height) {
+        double panelWidth = Math.min(224, Math.max(180, width * 0.27));
+        double panelHeight = 68;
+        double x = (width - panelWidth) / 2;
+        double y = height - panelHeight - 14;
+        double barX = x + 12, barWidth = panelWidth - 24, barHeight = 8;
+        double barY = y + 29;
         boolean active = boost.isActive();
-        boolean ready  = boost.isReady();
-        double  fuel   = boost.getFuel();
-        double  pulse  = 0.65 + 0.35 * Math.sin(System.nanoTime() * 1e-9 * 14);
+        boolean ready = boost.isReady();
+        double fuel = boost.getFuelFraction();
 
-        Color main = active ? Color.color(1.0, 0.60, 0.18, pulse)
-                : ready  ? Color.color(0.30, 1.0, 0.80, 0.9)
-                : Color.color(0.55, 0.62, 0.78, 0.6);
+        Color main = active ? Color.web("#ff9f43")
+                : ready ? Color.web("#4dffc8")
+                : Color.web("#7f8a9b");
 
         gc.save();
-
-        gc.setFill(Color.color(0, 0, 0, 0.5));
-        gc.fillRoundRect(x - 6, y - 17, bw + 12, 31, 6, 6);
-
-        gc.setTextAlign(TextAlignment.CENTER);
-        gc.setFont(Font.font("Courier New", FontWeight.BOLD, 11));
-        gc.setFill(main);
-        gc.fillText(active ? "EVASIVE DRIFT" : ready ? "DODGE READY  [SHIFT]" : "DODGE RECHARGING", W / 2, y - 5);
-
-        gc.setFill(Color.color(1, 1, 1, 0.10));
-        gc.fillRoundRect(x, y, bw, bh, 4, 4);
-        gc.setFill(main);
-        gc.fillRoundRect(x, y, bw * fuel, bh, 4, 4);
-
-        // tick showing the fuel required for one dodge
-        double mx = x + bw * PhysicsConfig.EVASIVE_FUEL_COST;
-        gc.setStroke(Color.color(1, 1, 1, 0.35));
+        gc.setFill(Color.color(0.015, 0.025, 0.045, 0.94));
+        gc.fillRoundRect(x, y, panelWidth, panelHeight, 8, 8);
+        gc.setStroke(Color.color(0.68, 0.82, 0.96, 0.38));
         gc.setLineWidth(1);
-        gc.strokeLine(mx, y - 2, mx, y + bh + 2);
+        gc.strokeRoundRect(x, y, panelWidth, panelHeight, 8, 8);
+        gc.setFill(main);
+        gc.fillRect(x, y + 10, 3, 24);
 
+        gc.setTextAlign(TextAlignment.LEFT);
+        gc.setFont(Font.font("Courier New", FontWeight.BOLD, 11));
+        gc.setFill(Color.WHITE);
+        gc.fillText("BOOST", x + 14, y + 22);
+        gc.setTextAlign(TextAlignment.RIGHT);
+        gc.setFill(main);
+        gc.fillText(active ? "ACTIVE" : ready ? "READY" : "LOW",
+                x + panelWidth - 12, y + 22);
+        gc.setFill(Color.color(1, 1, 1, 0.22));
+        gc.fillRoundRect(barX, barY, barWidth, barHeight, 4, 4);
+        gc.setFill(main);
+        gc.fillRoundRect(barX, barY, barWidth * fuel, barHeight, 4, 4);
+        gc.setFont(Font.font("Courier New", 10));
+        gc.setTextAlign(TextAlignment.LEFT);
+        gc.setFill(Color.color(1, 1, 1, 0.88));
+        gc.fillText("SHIFT BOOST · V DODGE", x + 12, y + 59);
+        gc.setTextAlign(TextAlignment.RIGHT);
+        gc.setFill(Color.WHITE);
+        gc.fillText((int) boost.getFuel() + " / " + (int) boost.getFuelCapacity(),
+                x + panelWidth - 12, y + 59);
         gc.restore();
     }
 }

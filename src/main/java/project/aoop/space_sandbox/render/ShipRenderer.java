@@ -121,6 +121,7 @@ public class ShipRenderer {
                 combatService.isLaserBarrelVisible());
     }
 
+
     // ── the partner's ship: no weapon glow, no charge ring ───────────────
 
     public void renderRemote(GraphicsContext gc, GameCamera cam, Ship ship, boolean thrusting) {

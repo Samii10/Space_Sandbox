@@ -19,23 +19,31 @@ A 2D top-down space exploration game built with Java, Spring Boot, and JavaFX. P
 
 | Key / Input | Action |
 |---|---|
-| W / ↑ | Thrust forward |
-| A / ← | Rotate left |
-| D / → | Rotate right |
-| Space | Brake (gradual deceleration) |
-| Shift (hold) | Boost; release to refuel |
-| V | Redirect your current drift away from an imminent enemy shot or laser |
-| Left Click (hold) | Fire both cannons / charge laser |
-| Right Click | Switch weapon mode (bullet ↔ laser) |
-| L | Level up (debug) |
-| P | Level down (debug) |
-| + / - | Zoom in / out |
-| Scroll Wheel | Zoom |
-| Click Minimap | Open solar system map |
-| Click Planet on Map | Track it as your destination |
-| ESC | Close map or open/close settings |
+| W / ↑ | Thrust in space; W jumps on planetary surfaces |
+| A / ← | Strafe left in space; A moves left on planetary surfaces |
+| D / → | Strafe right in space; D moves right on planetary surfaces |
+| S / ↓ | Reverse in space; S crouches on planetary surfaces |
+| Shift | Boost while held |
+| Space | Brake in space |
+| Mouse movement | Aim the ship |
+| Left Click (hold/release) | Fire; charge the laser and release to shoot |
+| Right Click (hold) | Lock on and launch rockets |
+| Q | Switch primary weapon (pulse ↔ laser) |
+| V | Evasive drift |
+| E | Dash |
+| M | Open / close the solar system map |
+| Scroll Wheel | Zoom in / out |
+| Click Minimap / Planet on Map | Open the map / track a planet |
+| F | Land at a nearby unlocked planet gate |
+| I | Take off after the surface relay is destroyed |
+| P (surface) | Attack the surface relay |
+| Enter | Open / send co-op chat |
+| Escape | Pause gameplay; close the open map |
+| K (co-op) | Leave the co-op session |
+| L / P (debug, space) | Increase / decrease campaign level |
+| F3 (debug) | Grant debug resources |
+| H / J (surface tests) | Test damage / test the surface laser |
 
----
 
 ## Planet Order & Level System
 
@@ -49,6 +57,12 @@ Level 6 → Uranus          (enemies)
 Level 7 → Neptune         (enemies)
 Level 8 → Earth           (final boss)
 ```
+
+### Surface Missions
+
+Each planetary surface has a relay that must be destroyed before takeoff is enabled. Use **P** to attack it after clearing that surface's hostiles; **I** starts takeoff, which advances campaign level and refuels the ship. Every planet spawns 100 surface enemies. Planet gates stay available after their outer enemies are cleared. Platform resource collection is not implemented yet.
+
+After Jupiter's outer enemies and surface relay are cleared, Jupiter and Saturn align on the same side of the asteroid belt. Fly through the marked Jupiter slingshot point to travel 70% of the way to Saturn.
 
 ### Gravity Rules Per Level
 
@@ -65,14 +79,14 @@ Level 8 → Earth           (final boss)
 
 | Level | Speed Limit | Thrust | Brake |
 |---|---|---|---|
-| 1 — Venus | 10.0 u/s | 0.08 | 0.17 |
-| 2 — Mercury | 10.0 u/s | 0.17 | 0.33 |
-| 3 — Mars | 12.0 u/s | 0.30 | 0.60 |
-| 4 — Jupiter | 28.0 u/s | 0.50 | 1.00 |
-| 5 — Saturn | 45.0 u/s | 0.83 | 1.67 |
-| 6 — Uranus | 60.0 u/s | 1.33 | 2.67 |
-| 7 — Neptune | 75.0 u/s | 2.00 | 4.00 |
-| 8 — Earth | 90.0 u/s | 3.00 | 6.00 |
+| 1 — Venus | 15.0 u/s | 0.08 | 0.17 |
+| 2 — Mercury | 20.0 u/s | 0.17 | 0.33 |
+| 3 — Mars | 25.0 u/s | 0.30 | 0.60 |
+| 4 — Jupiter | 50.0 u/s | 0.50 | 1.00 |
+| 5 — Saturn | 60.0 u/s | 0.83 | 1.67 |
+| 6 — Uranus | 70.0 u/s | 1.33 | 2.67 |
+| 7 — Neptune | 90.0 u/s | 2.00 | 4.00 |
+| 8 — Earth | 100.0 u/s | 3.00 | 6.00 |
 
 ---
 
@@ -81,7 +95,7 @@ Level 8 → Earth           (final boss)
 ### Bullets
 - Hold left click to fire continuously
 - Both identical cannons fire together on every shot
-- Twin cannons share a level-scaled magazine; press R to reload
+- Twin cannons fire continuously from the energy system with no reload
 - Speed scales with ship level and inherits ship velocity
 - Fire rate increases each level
 
@@ -93,6 +107,14 @@ Level 8 → Earth           (final boss)
 - Charge level determines size, speed, and lifetime
 - Full charge: white pulsing ring appears around ship — "READY"
 
+## Ship Upgrades & Inventory
+- The pause menu provides Player → Ship and Player → Inventory.
+- Defeating enemies awards upgrade points: Grunt 1, Warden 5, Dreadnought 10, and Annihilator 20.
+- Defeated space enemies drop health (+10 normal, +50 boss); platform enemies also drop health. Hull and shield regenerate only when no enemy is within 100u.
+- Boost and evasive movement consume a finite fuel reserve. Fuel does not regenerate automatically; destroying a surface relay refills it. Engine upgrades include fuel capacity and efficiency.
+- Upgrade Engine for speed, acceleration, and fuel, Defense for shield capacity and safe-area repair, or Weapons for damage and fire rate.
+- Each track has five tiers; the cost to buy the next tier equals its tier number.
+
 ### Difficulty
 - Open Options from the title menu, or press Escape during a run to open Settings.
 - Hard is the original balance; Medium reduces enemy health and incoming damage to 75%, while Easy reduces both to 50% and disables the Annihilator's segmented shields.
@@ -100,7 +122,7 @@ Level 8 → Earth           (final boss)
 
 ### Combat presentation
 - A custom crosshair replaces the operating-system pointer during play.
-- V triggers a fuel-limited evasive drift that redirects existing movement away from nearby incoming plasma or enemy laser lines without adding speed. With no immediate threat, it follows your movement input or ship heading. Shift remains the held boost.
+- Hold Shift with W/A/S/D to drift in screen directions (diagonals are supported). Drift is available anywhere, does not require an enemy threat, and does not increase the ship's speed limit.
 - The final Annihilator fight begins when you enter Earth's arena. A visible boundary keeps the player and enemy ships inside until the boss is defeated; the trip to Earth remains unrestricted.
 - Warden is player-sized, Dreadnought is 1.5× player size, and Annihilator is 2× player size.
 - The camera transitions smoothly and locks at 0.5x when enemies are within 100 world units or the ship enters the asteroid belt; free-roam zoom remains adjustable.
@@ -147,7 +169,7 @@ Level 8 → Earth           (final boss)
 | `entity/Bullet.java` | Position, velocity, lifetime, charge level, laser flag |
 | `service/CombatService.java` | Fires bullets, builds laser charge, moves projectiles, toggles weapon mode |
 | `render/BulletRenderer.java` | Red rectangles for bullets, long red beam for laser (scales with charge) |
-| `input/InputHandler.java` | Left click = shoot/charge, right click = switch weapon |
+| `input/InputHandler.java` | Left click = fire/charge, right click = launch rockets, Q = switch weapon |
 
 ### Rendering
 | File | Role |
@@ -347,7 +369,6 @@ Launch
 | Feature | Package |
 |---|---|
 | Main menu — start screen, settings, quit | `controller/MainMenuController`, `fxml/menu.fxml` |
-| Story — ship mission briefing, planet goal descriptions | `service/StoryService`, `render/StoryRenderer` |
 | Planet surface mini-game (Mario-style) | `platformer/` |
 | Landing cinematic animation | `animation/`, `landing/` |
 | Resource collection system | `resource/` |

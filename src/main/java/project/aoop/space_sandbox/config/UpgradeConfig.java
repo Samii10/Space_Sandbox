@@ -10,33 +10,33 @@ public final class UpgradeConfig {
     public enum NodeId {
         THRUSTERS, AFTERBURNER, FUEL_CAPACITY, FUEL_EFFICIENCY, DAMPERS,
         HULL_PLATING, ARMOR_LAYER, SHIELD_GENERATOR, REPAIR_NANITES,
-        PLASMA_CANNON, FIRE_CONTROL, LASER_LENS, LASER_CAPACITOR
+        PLASMA_CANNON, FIRE_CONTROL, LASER_LENS, LASER_CAPACITOR, REACTOR_COOLING
     }
 
     public enum Effect {
-        TOP_SPEED, AFTERBURNER, FUEL_CAPACITY, FUEL_EFFICIENCY, DAMPERS,
+        TOP_SPEED, AFTERBURNER, FUEL_CAPACITY, FUEL_EFFICIENCY, DAMPERS, REACTOR_COOLING,
         HULL, ARMOR, SHIELD, HULL_REGEN,
         PLASMA_DAMAGE, FIRE_CONTROL, LASER_DAMAGE, LASER_CAPACITOR
     }
 
-    // Costs are indexed by purchased rank; rank 2 requires scrap but no Alien Core.
-    public static final int[] SCRAP_COSTS = {0, 50, 80, 130, 205, 330, 520, 820};
-    public static final int[] CORE_COSTS = {0, 1, 0, 2, 2, 3, 4, 5};
+    public static final int CAMPAIGN_GRANT_LEVEL_COUNT = 8;
+
+    // Purchase prices are indexed by rank.
+    public static final int[] SCRAP_COSTS = {0, 15, 40, 90, 170, 300, 520, 820};
+    public static final int[] CORE_COSTS = {0, 0, 0, 1, 2, 3, 4, 5};
 
     // Drop values/rates are local to each player's game instance.
-    public static final double GRUNT_CORE_CHANCE = 0.10; // chance a defeated grunt drops a core
-    public static final int GRUNT_SCRAP_MIN = 2;         // scrap range for a grunt
-    public static final int GRUNT_SCRAP_MAX = 5;
-    public static final int BOSS_SCRAP_MIN = 50;         // scrap range for a boss
-    public static final int BOSS_SCRAP_MAX = 100;
-    public static final int BOSS_CORE_MIN = 2;           // guaranteed boss core range
-    public static final int BOSS_CORE_MAX = 4;
+    public static final int GRUNT_SCRAP_DROP = 4;
+    public static final int WARDEN_SCRAP_DROP = 75;
+    public static final int WARDEN_CORE_DROP = 3;
+    public static final int DREADNOUGHT_SCRAP_DROP = 100;
+    public static final int DREADNOUGHT_CORE_DROP = 4;
+    public static final int ANNIHILATOR_SCRAP_DROP = 125;
+    public static final int ANNIHILATOR_CORE_DROP = 3;
     public static final double LARGE_ASTEROID_RADIUS = 4.0; // minimum asteroid radius eligible for drops
-    public static final double ASTEROID_CORE_CHANCE = 1.0 / 30.0; // core chance on a large asteroid
-    public static final int ASTEROID_SCRAP_MIN = 2;      // scrap range for a large asteroid
-    public static final int ASTEROID_SCRAP_MAX = 4;
+    public static final int ASTEROID_SCRAP_DROP = 3;
 
-    public static final double PICKUP_TOUCH_RADIUS = 1.0;   // contact radius beyond the ship hull
+    public static final double PICKUP_TOUCH_RADIUS = 10.0;  // max ship-to-pickup distance for collection
     public static final double PICKUP_POPUP_SECONDS = 1.2;  // resource popup lifetime
     public static final double PICKUP_LIFETIME_SECONDS = 45.0; // time before uncollected resources expire
     public static final double SCRAP_PICKUP_RADIUS = 0.55; // scrap pickup collision/render radius
@@ -50,20 +50,14 @@ public final class UpgradeConfig {
     private static final Definition[] DEFINITIONS = {
             new Definition(NodeId.THRUSTERS, "Thrusters", Branch.ENGINE, 5, null, Effect.TOP_SPEED,
                     "Increases top speed.", null),
-            new Definition(NodeId.AFTERBURNER, "Afterburner", Branch.ENGINE, 4, NodeId.THRUSTERS,
-                    Effect.AFTERBURNER, "Increases boost duration and speed.",
-                    new double[][]{{PhysicsConfig.BOOST_DURATION, PhysicsConfig.BOOST_FACTOR},
-                            {6.0, 1.6}, {7.0, 1.7}, {8.0, 1.8}, {9.0, 1.9}}),
-            new Definition(NodeId.FUEL_CAPACITY, "Fuel Capacity", Branch.ENGINE, 4,
-                    NodeId.AFTERBURNER, Effect.FUEL_CAPACITY,
-                    "Increases the fuel tank capacity.",
-                    new double[][]{{PhysicsConfig.BOOST_FUEL_CAPACITY},
-                            {130}, {165}, {205}, {250}}),
-            new Definition(NodeId.FUEL_EFFICIENCY, "Fuel Efficiency", Branch.ENGINE, 3,
-                    NodeId.FUEL_CAPACITY, Effect.FUEL_EFFICIENCY,
-                    "Reduces fuel consumed while boosting.",
-                    new double[][]{{1.0}, {0.9}, {0.8}, {0.7}}),
-            new Definition(NodeId.DAMPERS, "Dampers", Branch.ENGINE, 3, NodeId.FUEL_EFFICIENCY,
+            new Definition(NodeId.AFTERBURNER, "Afterburner", Branch.ENGINE, 7, NodeId.THRUSTERS,
+                    Effect.AFTERBURNER, "Reduces boost drain and dash/dodge fuel costs.",
+                    new double[][]{{1.00}, {0.96}, {0.92}, {0.88}, {0.84}, {0.80}, {0.76}, {0.72}}),
+            new Definition(NodeId.REACTOR_COOLING, "Reactor Cooling", Branch.ENGINE, 7,
+                    NodeId.AFTERBURNER, Effect.REACTOR_COOLING,
+                    "Improves reactor capacity and passive regeneration.",
+                    new double[][]{{100}, {103}, {106}, {109}, {112}, {115}, {118}, {121}}),
+            new Definition(NodeId.DAMPERS, "Dampers", Branch.ENGINE, 3, NodeId.REACTOR_COOLING,
                     Effect.DAMPERS, "Improves braking and coast-down.",
                     damperValues()),
 

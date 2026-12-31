@@ -6,6 +6,7 @@ import javafx.scene.image.PixelFormat;
 import javafx.scene.image.WritableImage;
 import javafx.scene.paint.Color;
 import javafx.scene.paint.CycleMethod;
+import javafx.scene.paint.LinearGradient;
 import javafx.scene.paint.RadialGradient;
 import javafx.scene.paint.Stop;
 import javafx.scene.shape.ArcType;
@@ -33,6 +34,27 @@ public class ProceduralPlanetRenderer {
     private static final double SATURN_TILT      = 0;
     private static final double URANUS_RING_TILT = 0;
     private static final double HAUMEA_TILT      = 0;
+    private static final RadialGradient SUN_CORONA = new RadialGradient(
+            0, 0, 0.5, 0.5, 0.5, true, CycleMethod.NO_CYCLE,
+            new Stop(0.0, Color.color(1.0, 0.82, 0.48, 0.14)),
+            new Stop(0.30, Color.color(1.0, 0.52, 0.16, 0.08)),
+            new Stop(0.72, Color.color(1.0, 0.30, 0.06, 0.025)),
+            new Stop(1.0, Color.TRANSPARENT));
+    private static final RadialGradient SUN_SURFACE = new RadialGradient(
+            -32, 0.18, 0.34, 0.30, 0.82, true, CycleMethod.NO_CYCLE,
+            new Stop(0.0, Color.web("#fff9df")),
+            new Stop(0.34, Color.web("#fff0ad")),
+            new Stop(0.72, Color.web("#ffd16b")),
+            new Stop(1.0, Color.web("#e98a3b")));
+    private static final int SUN_TEX = 384;
+    private static final LinearGradient PLANET_NIGHT_SHADE = new LinearGradient(
+            0, 0, 1, 0, true, CycleMethod.NO_CYCLE,
+            new Stop(0.0, Color.color(0.005, 0.008, 0.025, 0.78)),
+            new Stop(0.40, Color.color(0.008, 0.012, 0.035, 0.70)),
+            new Stop(0.48, Color.color(0.008, 0.012, 0.035, 0.48)),
+            new Stop(0.56, Color.color(0.008, 0.012, 0.035, 0.12)),
+            new Stop(0.64, Color.TRANSPARENT),
+            new Stop(1.0, Color.TRANSPARENT));
 
     // ── Kuiper belt data  ──
     private static final int    K_COUNT         = 3500;
@@ -89,6 +111,9 @@ public class ProceduralPlanetRenderer {
             CompletableFuture.supplyAsync(() -> PlanetTex.moon(MOON_TEX));
     private Image earthImage;
     private Image moonImage;
+    private final CompletableFuture<int[]> sunPixels =
+            CompletableFuture.supplyAsync(() -> PlanetTex.sun(SUN_TEX));
+    private Image sunImage;
 
     private final GameCamera camera;
 
@@ -97,8 +122,7 @@ public class ProceduralPlanetRenderer {
         initKuiperBelt();
     }
 
-    // ── Used by game view (converts world → screen first) ──
-    public void drawPlanet(GraphicsContext gc, Planet planet) {
+    public void drawPlanet(GraphicsContext gc, Planet planet, Star sun) {
         double sx = camera.toScreenX(planet.getX());
         double sy = camera.toScreenY(planet.getY());
         double r  = Math.max(planet.getRadius() * camera.getZoom(), 4);
@@ -107,6 +131,10 @@ public class ProceduralPlanetRenderer {
         if (sy < -r*3 || sy > camera.getScreenH() + r*3) return;
 
         drawAt(gc, planet.getName(), sx, sy, r, planet.getColor());
+        if (sun != null) {
+            drawSolarLighting(gc, sx, sy, r,
+                    camera.toScreenX(sun.getX()), camera.toScreenY(sun.getY()));
+        }
 
         // Label when zoomed in enough
         if (camera.getZoom() > 0.05) {
@@ -121,49 +149,46 @@ public class ProceduralPlanetRenderer {
         double sx = camera.toScreenX(star.getX());
         double sy = camera.toScreenY(star.getY());
         double r  = star.getRadius() * camera.getZoom();
-        double lw = Math.max(1.5, r * 0.06);
+        double glow = r * 3.2;
 
         gc.save();
 
-        // Soft glow
-        for (int i = 4; i >= 1; i--) {
-            gc.setFill(Color.color(1, 0.75, 0.15, 0.04 * i));
-            gc.fillOval(sx - r*i*1.5, sy - r*i*1.5, r*i*3, r*i*3);
+        gc.setFill(SUN_CORONA);
+        gc.fillOval(sx - glow, sy - glow, glow * 2, glow * 2);
+
+        if (sunImage == null && sunPixels.isDone()) {
+            sunImage = toImage(sunPixels.join(), SUN_TEX);
+        }
+        if (sunImage == null) {
+            gc.setFill(SUN_SURFACE);
+            gc.fillOval(sx - r, sy - r, r * 2, r * 2);
+        } else {
+            gc.save();
+            clipCircle(gc, sx, sy, r);
+            double textureRadius = r * 1.02;
+            gc.drawImage(sunImage, sx - textureRadius, sy - textureRadius,
+                    textureRadius * 2, textureRadius * 2);
+            gc.restore();
         }
 
+        gc.restore();
+    }
 
-        int n = 12;
-        double[] xs = new double[3];
-        double[] ys = new double[3];
-        gc.setFill(Color.web("#ffb300"));
-        gc.setStroke(Color.web("#b34700"));
-        gc.setLineWidth(lw);
-        gc.setLineJoin(StrokeLineJoin.ROUND);
-        for (int i = 0; i < n; i++) {
-            double a   = i * 2 * Math.PI / n;
-            double tip = r * (i % 2 == 0 ? 1.75 : 1.45);
-            double hw  = Math.PI / n * 0.55;
-            xs[0] = sx + Math.cos(a - hw) * r * 0.95;  ys[0] = sy + Math.sin(a - hw) * r * 0.95;
-            xs[1] = sx + Math.cos(a) * tip;            ys[1] = sy + Math.sin(a) * tip;
-            xs[2] = sx + Math.cos(a + hw) * r * 0.95;  ys[2] = sy + Math.sin(a + hw) * r * 0.95;
-            gc.fillPolygon(xs, ys, 3);
-            gc.strokePolygon(xs, ys, 3);
-        }
-        gc.setFill(Color.web("#ffb627"));
-        gc.fillOval(sx - r, sy - r, r*2, r*2);
-        gc.setFill(Color.web("#ffd93b"));
-        gc.fillOval(sx - r*0.85 - r*0.10, sy - r*0.85 - r*0.10, r*1.7, r*1.7);
-        gc.setFill(Color.web("#fff3a0"));
-        gc.fillOval(sx - r*0.55 - r*0.18, sy - r*0.55 - r*0.18, r*1.1, r*1.1);
+    private void drawSolarLighting(GraphicsContext gc, double cx, double cy,
+                                   double r, double sunX, double sunY) {
+        double dx = sunX - cx;
+        double dy = sunY - cy;
+        if (dx == 0 && dy == 0) return;
 
-        // Outline
-        gc.setStroke(Color.web("#b34700"));
-        gc.setLineWidth(lw * 1.3);
-        gc.strokeOval(sx - r, sy - r, r*2, r*2);
-
-        // Highlight
-        drawHighlight(gc, sx, sy, r);
-
+        gc.save();
+        gc.translate(cx, cy);
+        gc.rotate(Math.toDegrees(Math.atan2(dy, dx)));
+        gc.beginPath();
+        gc.arc(0, 0, r, r, 0, 360);
+        gc.closePath();
+        gc.clip();
+        gc.setFill(PLANET_NIGHT_SHADE);
+        gc.fillRect(-r, -r, r * 2, r * 2);
         gc.restore();
     }
 
@@ -380,7 +405,7 @@ public class ProceduralPlanetRenderer {
 
     // ── Planet surface details ─────────────────────────────────────────────────
 
-    private void drawEarth(GraphicsContext gc, double cx, double cy, double r) {
+    public void drawEarth(GraphicsContext gc, double cx, double cy, double r) {
         gc.save();
         clipCircle(gc, cx, cy, r);
         gc.setFill(Color.web("#2468c9"));
@@ -522,7 +547,10 @@ public class ProceduralPlanetRenderer {
                 new Stop(0.80, Color.color(gl.getRed(), gl.getGreen(), gl.getBlue(), a * 0.85)),
                 new Stop(1.00, Color.color(gl.getRed(), gl.getGreen(), gl.getBlue(), 0))));
         gc.fillOval(cx - g, cy - g, g*2, g*2);
+        gc.save();
+        clipCircle(gc, cx, cy, r);
         gc.drawImage(img, cx - r, cy - r, r*2, r*2);
+        gc.restore();
         return true;
     }
 
@@ -669,7 +697,7 @@ public class ProceduralPlanetRenderer {
 
     // ── Venus: acid yellow-green hazy clouds ───────────────────────────────────
 
-    private void drawAlienVenus(GraphicsContext gc, double cx, double cy, double r) {
+    public void drawAlienVenus(GraphicsContext gc, double cx, double cy, double r) {
         // acid glow
         double g = r * 1.28;
         gc.setFill(new RadialGradient(0, 0, cx, cy, g, false, CycleMethod.NO_CYCLE,
@@ -990,11 +1018,6 @@ public class ProceduralPlanetRenderer {
 
 
     public void drawKuiperBelt(GraphicsContext gc, double sunX, double sunY,
-                               double innerR, double outerR, double time) {
-        drawKuiperBelt(gc, sunX, sunY, innerR, outerR, time, true);
-    }
-
-    public void drawKuiperBelt(GraphicsContext gc, double sunX, double sunY,
                                double innerR, double outerR, double time, boolean showDwarfPlanets) {
         double zoom  = camera.getZoom();
         double width = outerR - innerR;
@@ -1002,6 +1025,9 @@ public class ProceduralPlanetRenderer {
         double cy    = camera.toScreenY(sunY);
         double sw    = camera.getScreenW();
         double sh    = camera.getScreenH();
+        double extent = outerR * zoom + 1;
+        if (cx + extent < 0 || cx - extent > sw
+                || cy + extent < 0 || cy - extent > sh) return;
 
         gc.save();
 
@@ -1221,6 +1247,44 @@ public class ProceduralPlanetRenderer {
             return ambient + gain * diff - 0.10 * (1 - z);
         }
 
+        // ── Sun ──
+        static int[] sun(int size) {
+            int[] px = new int[size * size];
+            double half = size / 2.0;
+            for (int j = 0; j < size; j++) {
+                for (int i = 0; i < size; i++) {
+                    double x = (i + 0.5 - half) / half;
+                    double y = (half - j - 0.5) / half;
+                    double rr = Math.sqrt(x * x + y * y);
+                    double alpha = rr < 1.0 ? 1.0 : 0.0;
+                    if (alpha <= 0) continue;
+
+                    double z = Math.sqrt(Math.max(0, 1 - rr * rr));
+                    double convection = fbm(x * 5 + 2, y * 5 + 4, z * 5, 4);
+                    double granulation = fbm(x * 24 + 3, y * 24, z * 24 + 7, 3);
+                    double fine = fbm(x * 48, y * 48 + 11, z * 48, 2);
+                    double[] c = {0xff, 0xee, 0xb9};
+                    mix(c, 0xfff5d1, smooth(0.40, 0.68, convection) * 0.24);
+                    mix(c, 0xffffed, smooth(0.53, 0.72, granulation) * 0.20);
+                    mix(c, 0xf6a844, smooth(0.64, 0.80, fine) * 0.20);
+
+                    double spotX = (x - 0.24) / 0.075;
+                    double spotY = (y + 0.18) / 0.045;
+                    double sunspot = Math.exp(-(spotX * spotX + spotY * spotY));
+                    mix(c, 0x9f421f, sunspot * 0.62);
+
+                    double limb = Math.pow(1 - z, 2.0);
+                    mix(c, 0xe98e45, limb * 0.48);
+                    double brightness = 0.92 + z * 0.12;
+                    c[0] *= brightness;
+                    c[1] *= brightness;
+                    c[2] *= brightness;
+                    px[j * size + i] = argb(c, alpha);
+                }
+            }
+            return px;
+        }
+
         // ── Jupiter ──
 
         private static final double[] JB_Y = {-1.00,-0.75,-0.55,-0.45,-0.38,-0.30,-0.22,-0.14,-0.06, 0.02,
@@ -1247,7 +1311,7 @@ public class ProceduralPlanetRenderer {
                     double x = (i + 0.5 - half) / half;
                     double y = (half - j - 0.5) / half;
                     double rr = Math.sqrt(x * x + y * y);
-                    double alpha = Math.max(0, Math.min(1, (1 - rr) * half));
+                    double alpha = rr < 1.0 ? 1.0 : 0.0;
                     if (alpha <= 0) continue;
                     double z = Math.sqrt(Math.max(0, 1 - rr * rr));
                     double lon = Math.atan2(x, z);
@@ -1351,7 +1415,7 @@ public class ProceduralPlanetRenderer {
                     double x = (i + 0.5 - half) / half;
                     double y = (half - j - 0.5) / half;
                     double rr = Math.sqrt(x * x + y * y);
-                    double alpha = Math.max(0, Math.min(1, (1 - rr) * half));
+                    double alpha = rr < 1.0 ? 1.0 : 0.0;
                     if (alpha <= 0) continue;
                     double z = Math.sqrt(Math.max(0, 1 - rr * rr));
 
@@ -1422,7 +1486,7 @@ public class ProceduralPlanetRenderer {
                     double x = (i + 0.5 - half) / half;
                     double y = (half - j - 0.5) / half;
                     double rr = Math.sqrt(x * x + y * y);
-                    double alpha = Math.max(0, Math.min(1, (1 - rr) * half));
+                    double alpha = rr < 1.0 ? 1.0 : 0.0;
                     if (alpha <= 0) continue;
                     double z = Math.sqrt(Math.max(0, 1 - rr * rr));
                     double l = -0.50 * x + 0.48 * y + 0.72 * z;
@@ -1518,7 +1582,7 @@ public class ProceduralPlanetRenderer {
                     double x = (i + 0.5 - half) / half;
                     double y = (half - j - 0.5) / half;
                     double rr = Math.sqrt(x * x + y * y);
-                    double alpha = Math.max(0, Math.min(1, (1 - rr) * half));
+                    double alpha = rr < 1.0 ? 1.0 : 0.0;
                     if (alpha <= 0) continue;
                     double z = Math.sqrt(Math.max(0, 1 - rr * rr));
 

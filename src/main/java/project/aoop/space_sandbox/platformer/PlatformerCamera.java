@@ -26,6 +26,13 @@ public class PlatformerCamera {
         y = 0;
     }
 
+    public void snapTo(PlatformerPlayer player, double levelWidth) {
+        double maximumX = Math.max(0, levelWidth - viewportWidth);
+        double targetX = player.getX() + player.getWidth() / 2 - viewportWidth / 2;
+        x = Math.max(0, Math.min(maximumX, targetX));
+        y = 0;
+    }
+
     public void follow(PlatformerPlayer player, double levelWidth, double dt) {
         double lookAhead = player.getFacing() * 90;
         double target = player.getX() + player.getWidth() / 2

@@ -55,10 +55,6 @@ public class GameStateManager {
         }
     }
 
-    public void enterLandingPrompt() {
-        gameState.setState(GameState.State.LANDING_PROMPT);
-    }
-
     public void enterLandingAnimation() {
         gameState.setState(GameState.State.LANDING_ANIMATION);
     }

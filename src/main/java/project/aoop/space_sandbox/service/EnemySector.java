@@ -31,21 +31,22 @@ public record EnemySector(
         EnemyKind boss,
         boolean   shareAlert,
         boolean   surround,
-        boolean   persistent) {
+        boolean   persistent,
+        int       clearCoreBonus) {
 
     public int total() { return grunts + (boss != null ? 1 : 0); }
 
     /** The sector for a level, or null when the level has no enemies (Mercury). */
     public static EnemySector forLevel(int level) {
         return switch (level) {
-            //                         planet     grunts las  acc   opener charge track dps  speed boss                 alert  surr   persist
-            case 1 -> new EnemySector("Venus",     5,   0, 0.10, false, 0.0, 0.00,  0.0, 0.8, null,                 false, false, false);
-            case 3 -> new EnemySector("Mars",      8,   1, 0.35, false, 5.0, 0.35, 10.0, 0.9, null,                 false, false, false);
-            case 4 -> new EnemySector("Jupiter",  12,  -1, 0.50, true,  5.0, 0.50, 12.0, 1.0, EnemyKind.BOSS_LOW,   true,  false, false);
-            case 5 -> new EnemySector("Saturn",   15,  -1, 0.60, true,  4.5, 0.65, 14.0, 1.1, null,                 true,  false, false);
-            case 6 -> new EnemySector("Uranus",   18,  -1, 0.70, true,  4.0, 0.80, 16.0, 1.2, null,                 true,  false, false);
-            case 7 -> new EnemySector("Neptune",  20,  -1, 0.80, true,  3.5, 0.90, 18.0, 1.3, EnemyKind.BOSS_MID,   true,  true,  true);
-            case 8 -> new EnemySector("Earth",     0,   0, 0.85, true,  5.0, 0.80, 16.0, 1.0, EnemyKind.BOSS_FINAL, true,  false, true);
+            //                         planet     grunts las  acc   opener charge track dps  speed boss                 alert  surr   persist clear cores
+            case 1 -> new EnemySector("Venus",     5,   0, 0.10, false, 0.0, 0.00,  0.0, 0.8, null,                 false, false, false, 0);
+            case 3 -> new EnemySector("Mars",      8,   1, 0.35, false, 5.0, 0.35, 10.0, 0.9, null,                 false, false, false, 1);
+            case 4 -> new EnemySector("Jupiter",  12,  -1, 0.50, true,  5.0, 0.50, 12.0, 1.0, EnemyKind.BOSS_LOW,   true,  false, false, 1);
+            case 5 -> new EnemySector("Saturn",   15,  -1, 0.60, true,  4.5, 0.65, 14.0, 1.1, null,                 true,  false, false, 1);
+            case 6 -> new EnemySector("Uranus",   18,  -1, 0.70, true,  4.0, 0.80, 16.0, 1.2, null,                 true,  false, false, 2);
+            case 7 -> new EnemySector("Neptune",  20,  -1, 0.80, true,  3.5, 0.90, 18.0, 1.3, EnemyKind.BOSS_MID,   true,  true,  true, 1);
+            case 8 -> new EnemySector("Earth",     0,   0, 0.85, true,  5.0, 0.80, 16.0, 1.0, EnemyKind.BOSS_FINAL, true,  false, true, 0);
             default -> null;   // level 2 = Mercury, safe
         };
     }

@@ -33,12 +33,6 @@ public class TerrainPainter {
     private static final double TUFT_SPACING = 54;
     private static final double HANGING_HEIGHT = 22;
 
-    public void paintGround(GraphicsContext gc, double x, double y,
-                            double width, double viewHeight,
-                            BiomeTheme theme) {
-        paintGround(gc, x, y, width, viewHeight, theme, nightFactor());
-    }
-
     /** Ground with an explicit night factor, so cached chunks never change. */
     public void paintGround(GraphicsContext gc, double x, double y,
                             double width, double viewHeight,
@@ -133,14 +127,6 @@ public class TerrainPainter {
                     new double[]{tuftX - 4, tuftX, tuftX + 4},
                     new double[]{y, y - 5.2, y}, 3);
         }
-    }
-
-    public void paintChunkyPlatform(GraphicsContext gc, double x, double y,
-                                    double width, BiomeTheme theme,
-                                    PlatformerState state,
-                                    PlatformerTile tile) {
-        paintChunkyPlatform(gc, x, y, width, theme, state, tile,
-                nightFactor());
     }
 
     public void paintChunkyPlatform(GraphicsContext gc, double x, double y,
@@ -789,7 +775,17 @@ public class TerrainPainter {
     private static void tile(GraphicsContext gc, Image day, Image night, double n,
                              double offset, double viewW, double span) {
         for (double x = -(offset % span) - span; x < viewW; x += span) {
-            blend(gc, day, night, n, x, 0);
+            blend(gc, day, night, n, x, 0, span + 1);
+        }
+    }
+
+    private static void blend(GraphicsContext gc, Image day, Image night,
+                              double n, double x, double y, double width) {
+        if (n < 0.999) gc.drawImage(day, x, y, width, day.getHeight());
+        if (n > 0.001) {
+            gc.setGlobalAlpha(n);
+            gc.drawImage(night, x, y, width, night.getHeight());
+            gc.setGlobalAlpha(1);
         }
     }
 
@@ -1644,11 +1640,11 @@ public class TerrainPainter {
         for (double x = -(offset % span) - span; x < viewW; x += span) {
             if (n < 0.999) {
                 gc.setGlobalAlpha(1 - n);
-                gc.drawImage(day, x, 0);
+                gc.drawImage(day, x, 0, span + 1, day.getHeight());
             }
             if (n > 0.001) {
                 gc.setGlobalAlpha(n);
-                gc.drawImage(night, x, 0);
+                gc.drawImage(night, x, 0, span + 1, night.getHeight());
             }
         }
         gc.setGlobalAlpha(1);
@@ -1710,27 +1706,6 @@ public class TerrainPainter {
                 gc.fillOval(r.nextDouble() * viewW, r.nextDouble() * groundY * 0.5, s, s);
             }
         }
-    }
-
-    /** Wavy cloud band; whole sine cycles keep both ends equal for tiling. */
-    private static void band(GraphicsContext gc, double y, double thick,
-                             double amp, int cycles, double phase, Color fill) {
-        int steps = 96;
-        double[] p = new double[(steps + 1) * 4];
-        for (int i = 0; i <= steps; i++) {
-            double t = i * Math.PI * 2 / steps;
-            p[i * 2] = i * ART_W / steps;
-            p[i * 2 + 1] = y + amp * Math.sin(t * cycles + phase)
-                    + amp * 0.4 * Math.sin(t * (cycles * 2 + 1) + phase * 1.7);
-        }
-        for (int i = 0; i <= steps; i++) {
-            int j = steps - i;
-            double t = j * Math.PI * 2 / steps;
-            p[(steps + 1 + i) * 2] = j * ART_W / steps;
-            p[(steps + 1 + i) * 2 + 1] = y + thick
-                    + amp * 0.8 * Math.sin(t * cycles + phase + 0.8);
-        }
-        land(gc, fill, p);
     }
 
     /** Cloud banks placed as in the art; day and night share one shape. */
@@ -1933,6 +1908,8 @@ public class TerrainPainter {
         vpipe(gc, pipeC, 7, 608, 481, 650, 481);
 
         // refinery C
+        gc.save();
+        gc.translate(-64, 0);
         vpipe(gc, pipeC, 9, 1170, 432, 1170, 406, 1180, 398, 1196, 398, 1206, 406, 1206, 432);
         vpart(gc, roof, 1176, 434, 1184, 422, 1236, 422, 1246, 434);
         vbox(gc, 1236, 388, 16, 40, pipeC);
@@ -1948,6 +1925,7 @@ public class TerrainPainter {
         for (double ly = 456; ly < 480; ly += 5) gc.strokeLine(1239, ly, 1259, ly);
         vpipe(gc, pipeC, 9, 1152, 464, 1136, 464, 1121, 474, 1121, 500);
         vpipe(gc, pipeC, 9, 1277, 472, 1290, 472, 1299, 482, 1299, 500);
+        gc.restore();
 
         // loose rocks
         double[][] rocks = {{130, 22}, {300, 26}, {650, 16}, {660, 30}, {1090, 18}, {1320, 24}};
@@ -1961,7 +1939,7 @@ public class TerrainPainter {
 
     /** Smoke, blinking beacons and a few night-only glows. */
     private static void paintVenusFx(GraphicsContext gc, double n, double time) {
-        double[][] stacks = {{544, 384}, {577, 394}, {607, 370}, {1244, 384}};
+        double[][] stacks = {{544, 384}, {577, 394}, {607, 370}, {1180, 384}};
         for (int s = 0; s < stacks.length; s++) {
             for (int i = 0; i < 11; i++) {
                 double t = (i / 11.0 + time * 0.045 + s * 0.31) % 1;
@@ -3315,6 +3293,7 @@ public class TerrainPainter {
     private static final double FADE_SECONDS = 10;
     private static final double SCENE_WIDTH = 1500;
     private static volatile long start = System.nanoTime();
+    private static volatile Double nightFactorOverride;
     private static final Color OUTLINE = Color.web("#2b2d2f");
 
     /** Restarts the cycle so the player always lands in daylight. */
@@ -3324,7 +3303,14 @@ public class TerrainPainter {
 
     /** 0 = full day, 1 = full night. */
     public static double nightFactor() {
+        Double override = nightFactorOverride;
+        if (override != null) return override;
         return nightFactor((System.nanoTime() - start) / 1e9);
+    }
+
+    public static void setNightFactorOverride(Double value) {
+        nightFactorOverride = value == null
+                ? null : Math.max(0, Math.min(1, value));
     }
 
     static double nightFactor(double seconds) {

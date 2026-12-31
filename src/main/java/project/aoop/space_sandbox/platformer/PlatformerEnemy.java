@@ -57,6 +57,7 @@ public class PlatformerEnemy {
     private int strafeDirection = 1;
     private int retreatTieDirection = 1;
     private State state = State.PATROL;
+    private boolean boss;
     private boolean active = true;
     private boolean grounded;
     private boolean patrolMovementIntent;
@@ -1063,13 +1064,7 @@ public class PlatformerEnemy {
     public double getY() { return y; }
     public double getVy() { return vy; }
     public double getHorizontalVelocity() { return horizontalVelocity; }
-    public boolean isGrounded() { return grounded; }
-    public boolean isJumping() { return jumpingToTarget; }
-    public double getJumpCooldown() { return jumpCooldown; }
-    public double getShootCooldownRemaining() { return shootCooldown; }
     public boolean isActive() { return active; }
-    public double getPatrolLeft() { return patrolLeft; }
-    public double getPatrolRight() { return patrolRight; }
     public double getWidth() { return PhysicsConfig.PLATFORMER_ENEMY_WIDTH; }
     public double getHeight() { return PhysicsConfig.PLATFORMER_ENEMY_HEIGHT; }
     public int getFacing() { return facing; }
@@ -1083,6 +1078,8 @@ public class PlatformerEnemy {
                 - animation.getShootRecoil();
     }
     public int getHealth() { return health; }
+    public boolean isBoss() { return boss; }
+    public void setBoss(boolean boss) { this.boss = boss; }
     public int getMaxHealth() { return difficulty.enemyHealth(); }
     public int getLaserDamage() { return difficulty.laserDamage(); }
     public PlatformerEnemyPersonality getPersonality() {

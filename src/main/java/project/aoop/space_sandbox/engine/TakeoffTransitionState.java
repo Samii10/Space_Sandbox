@@ -79,6 +79,5 @@ public class TakeoffTransitionState {
                 + dy / distance * outside);
         ship.setVx(0);
         ship.setVy(0);
-        planet.getGate().disarm();
     }
 }

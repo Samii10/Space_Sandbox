@@ -6,11 +6,11 @@ import org.springframework.stereotype.Service;
 import project.aoop.space_sandbox.config.SpecialPickupProperties;
 import project.aoop.space_sandbox.entity.FloatingPickup;
 import project.aoop.space_sandbox.config.UpgradeConfig;
+import project.aoop.space_sandbox.entity.EnemyKind;
 import project.aoop.space_sandbox.entity.ResourcePickup;
 import project.aoop.space_sandbox.entity.Ship;
-import project.aoop.space_sandbox.entity.ShipGeometry;
+import project.aoop.space_sandbox.event.GameEvents;
 import project.aoop.space_sandbox.network.NetworkService;
-import project.aoop.space_sandbox.story.StoryEvents;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -21,7 +21,7 @@ import java.util.Set;
 @Service
 public class PickupService {
 
-    public record Snapshot(List<FloatingPickup.Snapshot> floating, boolean laserCoreCollected) {}
+    private record BossReward(int scrap, int cores) {}
 
     public static final class Popup {
         private final String text;
@@ -79,19 +79,22 @@ public class PickupService {
 
     public void dropGrunt(double x, double y, double vx, double vy) {
         spawnHealth(x, y, vx, vy, 10);
-        spawnScrap(x, y, vx, vy, randomAmount(
-                UpgradeConfig.GRUNT_SCRAP_MIN, UpgradeConfig.GRUNT_SCRAP_MAX));
-        if (random.nextDouble() < UpgradeConfig.GRUNT_CORE_CHANCE) {
-            spawnCore(x, y, vx, vy, 1);
-        }
+        spawnScrap(x, y, vx, vy, UpgradeConfig.GRUNT_SCRAP_DROP);
     }
 
-    public void dropBoss(double x, double y, double vx, double vy) {
+    public void dropBoss(EnemyKind kind, double x, double y, double vx, double vy) {
+        BossReward reward = switch (kind) {
+            case BOSS_LOW -> new BossReward(
+                    UpgradeConfig.WARDEN_SCRAP_DROP, UpgradeConfig.WARDEN_CORE_DROP);
+            case BOSS_MID -> new BossReward(
+                    UpgradeConfig.DREADNOUGHT_SCRAP_DROP, UpgradeConfig.DREADNOUGHT_CORE_DROP);
+            case BOSS_FINAL -> new BossReward(
+                    UpgradeConfig.ANNIHILATOR_SCRAP_DROP, UpgradeConfig.ANNIHILATOR_CORE_DROP);
+            case GRUNT -> throw new IllegalArgumentException("A grunt is not a boss");
+        };
         spawnHealth(x, y, vx, vy, 50);
-        spawnScrap(x, y, vx, vy, randomAmount(
-                UpgradeConfig.BOSS_SCRAP_MIN, UpgradeConfig.BOSS_SCRAP_MAX));
-        spawnCore(x, y, vx, vy, randomAmount(
-                UpgradeConfig.BOSS_CORE_MIN, UpgradeConfig.BOSS_CORE_MAX));
+        spawnScrap(x, y, vx, vy, reward.scrap());
+        spawnCore(x, y, vx, vy, reward.cores());
     }
 
     public void dropLaserCore(double x, double y) {
@@ -104,7 +107,7 @@ public class PickupService {
         double vy = Math.sin(angle) * speed;
         floatingPickups.add(new FloatingPickup("LASER_CORE", x, y, vx, vy));
         if (publisher != null) {
-            publisher.publishEvent(new StoryEvents.PickupSpawned("LASER_CORE", x, y, vx, vy));
+            publisher.publishEvent(new GameEvents.PickupSpawned("LASER_CORE", x, y, vx, vy));
         }
     }
 
@@ -119,19 +122,16 @@ public class PickupService {
         } else {
             floatingPickups.removeIf(pickup -> "LASER_CORE".equals(pickup.id()));
             laserCoreCollected = true;
+            profile.setLaserUnlocked(true);
         }
     }
 
     public void dropLargeAsteroid(double x, double y, double vx, double vy) {
-        spawnScrap(x, y, vx, vy, randomAmount(
-                UpgradeConfig.ASTEROID_SCRAP_MIN, UpgradeConfig.ASTEROID_SCRAP_MAX));
-        if (random.nextDouble() < UpgradeConfig.ASTEROID_CORE_CHANCE) {
-            spawnCore(x, y, vx, vy, 1);
-        }
+        spawnScrap(x, y, vx, vy, UpgradeConfig.ASTEROID_SCRAP_DROP);
     }
 
-    private int randomAmount(int min, int max) {
-        return min + random.nextInt(max - min + 1);
+    public void dropSectorClearCores(double x, double y, double vx, double vy, int amount) {
+        if (amount > 0) spawnCore(x, y, vx, vy, amount);
     }
 
     private void spawnScrap(double x, double y, double vx, double vy, int amount) {
@@ -165,14 +165,17 @@ public class PickupService {
     }
 
     public void update(double dt, Ship ship) {
-        double touchRadius = ShipGeometry.COLLISION_RADIUS + UpgradeConfig.PICKUP_TOUCH_RADIUS;
+        double collectionRadiusSquared = UpgradeConfig.PICKUP_TOUCH_RADIUS
+                * UpgradeConfig.PICKUP_TOUCH_RADIUS;
         for (int i = pickups.size() - 1; i >= 0; i--) {
             ResourcePickup pickup = pickups.get(i);
             pickup.update(dt);
             double dx = pickup.getX() - ship.getX();
             double dy = pickup.getY() - ship.getY();
-            double contact = touchRadius + pickup.getRadius();
-            boolean collected = dx * dx + dy * dy <= contact * contact
+            boolean inCollectionRange = dx * dx + dy * dy <= collectionRadiusSquared;
+            boolean needsHealth = pickup.getKind() != ResourcePickup.Kind.HEALTH
+                    || ship.getHealth() < stats.getMaxHull();
+            boolean collected = inCollectionRange && needsHealth
                     && collect(pickup, ship);
             if (collected || pickup.isExpired()) pickups.remove(i);
         }
@@ -205,8 +208,9 @@ public class PickupService {
             }
             if (authoritative && distance <= specialPickupProperties.laserCoreTouchRadius()) {
                 laserCoreCollected = true;
+                profile.setLaserUnlocked(true);
                 if (publisher != null) {
-                    publisher.publishEvent(new StoryEvents.PickupCollected(pickup.id()));
+                    publisher.publishEvent(new GameEvents.PickupCollected(pickup.id()));
                 }
                 floatingPickups.remove(i);
             }
@@ -238,21 +242,6 @@ public class PickupService {
     public List<Popup> getPopups() { return popups; }
     public List<FloatingPickup> getFloatingPickups() { return floatingPickups; }
     public boolean isLaserCoreCollected() { return laserCoreCollected; }
-    public Snapshot snapshot() {
-        return new Snapshot(floatingPickups.stream().map(FloatingPickup::snapshot).toList(),
-                laserCoreCollected);
-    }
-    public void restore(Snapshot snapshot) {
-        reset();
-        if (snapshot == null) return;
-        laserCoreCollected = snapshot.laserCoreCollected();
-        if (snapshot.floating() != null) {
-            snapshot.floating().stream()
-                    .filter(state -> !laserCoreCollected || !"LASER_CORE".equals(state.id()))
-                    .map(FloatingPickup::restore)
-                    .forEach(floatingPickups::add);
-        }
-    }
 
     public void reset() {
         pickups.clear();

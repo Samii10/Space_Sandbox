@@ -27,7 +27,6 @@ import project.aoop.space_sandbox.platformer.PlatformerProjectile;
 import project.aoop.space_sandbox.platformer.PlatformerTile;
 import project.aoop.space_sandbox.platformer.Biome;
 import project.aoop.space_sandbox.service.CombatService;
-import project.aoop.space_sandbox.service.DockingService;
 import project.aoop.space_sandbox.service.EnemyService;
 import project.aoop.space_sandbox.service.LevelService;
 import project.aoop.space_sandbox.service.NavigationService;
@@ -35,14 +34,11 @@ import project.aoop.space_sandbox.service.SlingshotRoute;
 import project.aoop.space_sandbox.service.SlingshotService;
 import project.aoop.space_sandbox.service.ResearchObjective;
 import project.aoop.space_sandbox.service.WarpService;
-import project.aoop.space_sandbox.config.AnimationConfig;
 import project.aoop.space_sandbox.config.PhysicsConfig;
 import project.aoop.space_sandbox.config.SlingshotProperties;
-import project.aoop.space_sandbox.platformer.BiomeRegistry;
 import project.aoop.space_sandbox.platformer.PlatformerEnemy;
 import project.aoop.space_sandbox.platformer.PlatformerEnemyAnimation;
 import project.aoop.space_sandbox.platformer.PlatformerRelay;
-import project.aoop.space_sandbox.story.StoryDirector;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -60,11 +56,6 @@ public class GameRenderer {
             Color.web("#1f2459"), Color.web("#434b96"), Color.web("#2a3068"),
             Color.color(0.05, 0.07, 0.20), Color.color(0.55, 0.62, 1.00));
 
-    private static final PilotPalette PILOT_RED = new PilotPalette(
-            Color.web("#1a0709"), Color.web("#ffc233"), Color.web("#ff7a66"),
-            Color.web("#8f2a1c"), Color.web("#ffb09e"), Color.web("#ffc9b8"),
-            Color.web("#4d141c"), Color.web("#a33445"), Color.web("#62202b"),
-            Color.color(0.20, 0.04, 0.05), Color.color(1.00, 0.58, 0.58));
 
     private Canvas          canvas;
     private GraphicsContext gc;
@@ -85,7 +76,6 @@ public class GameRenderer {
     private final EnemyService            enemyService;
     private final SlingshotProperties     slingshotProperties;
     private final SlingshotService        slingshotService;
-    private final DockingService           dockingService;
     private final ResearchObjective        researchObjective;
     private final WarpService              warpService;
     private final Star                     star;
@@ -96,9 +86,12 @@ public class GameRenderer {
     private final CoopHudRenderer          coopHudRenderer;
     private final TempMenu                 tempMenu;
     private final BoostHudRenderer         boostHudRenderer;
+    private final CombatHudRenderer        combatHud;
     private final ResourcePickupRenderer   pickupRenderer;
     private final ShipUpgradeScreen        shipUpgradeScreen;
     private final PlatformerRenderCache platformerRenderCache;
+    private final ParticleRenderer particleRenderer;
+    private final TransitionRenderer transitionRenderer;
     private final InputHandler inputHandler;
     private boolean earthWasActive;
     private boolean marsWasActive;
@@ -107,6 +100,7 @@ public class GameRenderer {
     private boolean mercuryWasActive;
     private String transientHint = "";
     private long transientHintExpiresAt;
+    private String particleBiomeName = "";
     private record PlatformerActor(PlatformerEnemy enemy, double feetY,
                                    double screenX, double y) {
         private boolean isPlayer() { return enemy == null; }
@@ -135,7 +129,6 @@ public class GameRenderer {
                         LevelService levelService,
                         SlingshotProperties slingshotProperties,
                         SlingshotService slingshotService,
-                        DockingService dockingService,
                         ResearchObjective researchObjective,
                         WarpService warpService,
                         CombatService combatService,
@@ -146,9 +139,12 @@ public class GameRenderer {
                         CoopHudRenderer coopHudRenderer,
                         TempMenu tempMenu,
                         BoostHudRenderer boostHudRenderer,
+                        CombatHudRenderer combatHud,
                         ResourcePickupRenderer pickupRenderer,
                         ShipUpgradeScreen shipUpgradeScreen,
                         PlatformerRenderCache platformerRenderCache,
+                        ParticleRenderer particleRenderer,
+                        TransitionRenderer transitionRenderer,
                         InputHandler inputHandler,
                         Star star, List<Planet> planets) {
         this.camera                  = camera;
@@ -165,7 +161,6 @@ public class GameRenderer {
         this.levelService            = levelService;
         this.slingshotProperties     = slingshotProperties;
         this.slingshotService        = slingshotService;
-        this.dockingService          = dockingService;
         this.researchObjective       = researchObjective;
         this.warpService             = warpService;
         this.combatService           = combatService;
@@ -177,9 +172,12 @@ public class GameRenderer {
         this.coopHudRenderer         = coopHudRenderer;
         this.tempMenu                = tempMenu;
         this.boostHudRenderer        = boostHudRenderer;
+        this.combatHud               = combatHud;
         this.pickupRenderer          = pickupRenderer;
         this.shipUpgradeScreen       = shipUpgradeScreen;
         this.platformerRenderCache   = platformerRenderCache;
+        this.particleRenderer        = particleRenderer;
+        this.transitionRenderer      = transitionRenderer;
         this.inputHandler            = inputHandler;
         this.planets                 = planets;
     }
@@ -221,7 +219,9 @@ public class GameRenderer {
         double w = canvas.getWidth(), h = canvas.getHeight();
 
         // World layers — back to front
-        starfieldRenderer.render(gc, camera, w, h);
+        starfieldRenderer.render(gc, camera, w, h, star, planets);
+        gc.save();
+        gc.translate(combatHud.shakeX(), combatHud.shakeY());
         planetRenderer.drawOrbitRings(gc, planets);
         // Draw ALL gravity zones — color tells the player exactly what each planet is
         for (Planet planet : planets) {
@@ -231,11 +231,10 @@ public class GameRenderer {
         proceduralRenderer.drawSun(gc, star);
         // Kuiper belt
         proceduralRenderer.drawKuiperBelt(gc, star, planets, System.nanoTime() / 1e9);
-        planets.forEach(p -> proceduralRenderer.drawPlanet(gc, p));
+        planets.forEach(p -> proceduralRenderer.drawPlanet(gc, p, star));
         drawPlanetGates();
         drawWarpGates(w, h);
-        drawMercuryStation(ship, w, h);
-        drawResearchCanisters(ship, w, h);
+        drawResearchCanisters(w, h);
         drawSlingshotEntryArcs(ship);
         asteroidRenderer.render(gc);
         pickupRenderer.renderWorld(gc);
@@ -243,15 +242,18 @@ public class GameRenderer {
         enemyRenderer.render(gc, ship);
         shipRenderer.render(gc, camera, ship, thrusting);
         remoteShipRenderer.render(gc);
+        combatHud.renderWorld(gc);
+        gc.restore();
 
         // HUD — always on top
-        minimapRenderer.render(gc, w, h, ship, star, planets);
+        minimapRenderer.render(gc, w, ship, planets);
         hudRenderer.render(gc, ship, planets);
         hudRenderer.drawLockWarnings(gc, ship, planets);
         solarSystemMap.render(gc, w, h, ship, star, planets, navigationService);
         asteroidWarningRenderer.render(gc, ship);
         coopHudRenderer.render(gc, w, h);
         boostHudRenderer.render(gc, w, h);
+        combatHud.render(gc, w, h);
         pickupRenderer.renderPopups(gc);
         drawTransientHint(w, h);
         Planet nearbyGate = getNearbyPlanetGate(ship);
@@ -265,6 +267,11 @@ public class GameRenderer {
         transientHintExpiresAt = System.nanoTime() + 4_000_000_000L;
     }
 
+    public void renderDeveloperToolsOverlay() {
+        if (gc == null || canvas == null) return;
+        tempMenu.renderDeveloperTools(gc, canvas.getWidth(), canvas.getHeight(), star, planets);
+    }
+
     private void drawTransientHint(double width, double height) {
         if (transientHint.isBlank() || System.nanoTime() > transientHintExpiresAt) return;
         gc.save();
@@ -275,61 +282,12 @@ public class GameRenderer {
         gc.restore();
     }
 
-    private void drawMercuryStation(Ship ship, double width, double height) {
-        if (levelService.getLevel() < 2) return;
-        Planet mercury = planets.stream()
-                .filter(planet -> planet.getName().equalsIgnoreCase("Mercury"))
-                .findFirst().orElse(null);
-        if (mercury == null) return;
-        double worldX = dockingService.stationX(mercury);
-        double worldY = dockingService.stationY(mercury);
-        double x = camera.toScreenX(worldX);
-        double y = camera.toScreenY(worldY);
-        double scale = Math.max(0.45, camera.getZoom());
-
-        gc.save();
-        gc.setStroke(Color.web("#9ba7b6"));
-        gc.setLineWidth(Math.max(1, 3 * scale));
-        gc.strokeLine(x - 34 * scale, y, camera.toScreenX(mercury.getX()),
-                camera.toScreenY(mercury.getY()));
-        gc.setFill(Color.web("#171d2b"));
-        gc.fillRoundRect(x - 25 * scale, y - 12 * scale,
-                50 * scale, 24 * scale, 8 * scale, 8 * scale);
-        gc.setStroke(Color.web("#d0d5df"));
-        gc.setLineWidth(Math.max(1, 2 * scale));
-        gc.strokeRoundRect(x - 25 * scale, y - 12 * scale,
-                50 * scale, 24 * scale, 8 * scale, 8 * scale);
-        gc.setFill(Color.web("#38506b"));
-        gc.fillRect(x - 43 * scale, y - 3 * scale, 17 * scale, 6 * scale);
-        gc.fillRect(x + 26 * scale, y - 3 * scale, 17 * scale, 6 * scale);
-
-        if (Math.hypot(ship.getX() - worldX, ship.getY() - worldY)
-                <= dockingService.guideRadius() * 3
-                && dockingService.state() == DockingService.State.FREE) {
-            double radius = dockingService.guideRadius() * scale;
-            double pulse = 0.58 + 0.35 * Math.sin(System.nanoTime() / 1e9 * 4);
-            gc.setGlobalAlpha(pulse);
-            gc.setStroke(Color.web("#66e9ff"));
-            gc.setLineWidth(2);
-            gc.strokeOval(x - radius, y - radius, radius * 2, radius * 2);
-            gc.setGlobalAlpha(1);
-        }
-        if (dockingService.state() == DockingService.State.DOCKING) {
-            gc.setTextAlign(TextAlignment.CENTER);
-            gc.setFont(Font.font("Courier New", FontWeight.BOLD, 13));
-            gc.setFill(Color.web("#b9f8ff"));
-            gc.fillText("DOCKING...", x, y - 31 * scale);
-        }
-        gc.restore();
-    }
-
-    private void drawResearchCanisters(Ship ship, double width, double height) {
+    private void drawResearchCanisters(double width, double height) {
         if (levelService.getLevel() != 2) return;
         Planet mercury = planets.stream()
                 .filter(planet -> planet.getName().equalsIgnoreCase("Mercury"))
                 .findFirst().orElse(null);
         if (mercury == null) return;
-        var station = dockingService;
         var collected = researchObjective.collectedIds();
         for (ResearchObjective.Canister canister : researchObjective.canisters()) {
             if (canister.collected(collected)) continue;
@@ -370,6 +328,8 @@ public class GameRenderer {
     }
 
     private void drawWarpGates(double width, double height) {
+        if (!warpService.isUnlocked()) return;
+
         double pulse = 0.6 + 0.35 * Math.sin(System.nanoTime() / 1e9 * 3.2);
         for (var gate : warpService.gates()) {
             var position = warpService.position(gate);
@@ -619,15 +579,6 @@ public class GameRenderer {
         shipUpgradeScreen.render(gc, w, h);
     }
 
-    public void renderStoryCutscene(StoryDirector director, double dt) {
-        if (gc == null) return;
-        director.render(gc, canvas.getWidth(), canvas.getHeight(), dt);
-    }
-
-    public void renderStoryOverlay(StoryDirector director, double dt) {
-        if (gc == null) return;
-        director.render(gc, canvas.getWidth(), canvas.getHeight(), dt);
-    }
 
     public void drawPlanetGates() {
         if (gc == null) return;
@@ -705,44 +656,12 @@ public class GameRenderer {
     public void renderLandingAnimation(Ship ship, Planet planet, double progress,
                                        double w, double h) {
         if (gc == null) return;
-        // the next landing starts a new day
         earthWasActive = false;
         marsWasActive = false;
         venusWasActive = false;
         uranusWasActive = false;
         mercuryWasActive = false;
-        renderBiomeSkyAndGround(planet.getName(), w, h);
-
-        double groundY = h * AnimationConfig.GROUND_LINE_FRACTION;
-        double startY = -AnimationConfig.SHIP_HEIGHT;
-        double endY = groundY - AnimationConfig.SHIP_HEIGHT * 0.82;
-        double eased = 1 - Math.pow(1 - Math.min(1, progress), 3);
-        double y = startY + (endY - startY) * eased;
-        if (progress > 0.82) {
-            y += Math.sin(progress * Math.PI * 5)
-                    * (1 - progress) * 5.0;
-        }
-
-        boolean engineOn = progress < AnimationConfig.LANDING_DUST_START
-                + 0.12;
-        shipRenderer.renderAtScreen(gc, ship, w / 2,
-                y + AnimationConfig.SHIP_HEIGHT * 0.28,
-                -Math.PI / 2,
-                AnimationConfig.SHIP_WIDTH / 22.0, engineOn);
-
-        if (progress >= AnimationConfig.LANDING_DUST_START) {
-            double dustProgress = (progress - AnimationConfig.LANDING_DUST_START)
-                    / (AnimationConfig.LANDING_DUST_END
-                    - AnimationConfig.LANDING_DUST_START);
-            drawDustPuff(w / 2, groundY,
-                    Math.clamp(dustProgress, 0, 1));
-        }
-
-        String transitionLabel = progress >= 1
-                ? "PREPARING " + planet.getName().toUpperCase() + " SURFACE"
-                : "DESCENDING TO " + planet.getName().toUpperCase();
-        drawTransitionLabel(transitionLabel, w / 2, h * 0.10, 0.9);
-        drawTransitionFade(progress, w, h);
+        transitionRenderer.renderLanding(gc, ship, planet, progress, w, h);
     }
 
     public void renderPlatformer(PlatformerState state, double w, double h) {
@@ -762,7 +681,17 @@ public class GameRenderer {
         TerrainPainter.setNightFactorOverride(state.getNightFactorOverride());
         gc.save();
         var camera2d = state.getCamera();
+        var feel = state.getFeel();
         double interpolationAlpha = state.getInterpolationAlpha();
+        if (!biome.name().equals(particleBiomeName)) {
+            var theme = project.aoop.space_sandbox.platformer.BiomeTheme.Registry
+                    .forPlanet(biome.name());
+            if (theme != null) particleRenderer.setDustColor(theme.soilLight());
+            particleBiomeName = biome.name();
+        }
+        gc.save();
+        gc.translate(feel.getShakeX() - feel.getLookX(),
+                feel.getShakeY() - feel.getLookY() * 0.5);
         platformerRenderCache.prepare(state, w, h);
 
         if (earth) {
@@ -816,8 +745,8 @@ public class GameRenderer {
         }
 
         PlatformerPlayer player = state.getPlayer();
-        double px = camera2d.toScreenX(player.getX());
-        double py = player.getY();
+        double px = camera2d.toScreenX(player.getInterpolatedX(interpolationAlpha));
+        double py = player.getInterpolatedY(interpolationAlpha);
         for (PlatformerProjectile projectile : state.getProjectiles()) {
             double sx = camera2d.toScreenX(projectile.getX());
             gc.setStroke(Color.web("#fff1a8"));
@@ -852,6 +781,12 @@ public class GameRenderer {
             gc.fillOval(sx - 2, sy - 2, 4, 4);
         }
 
+        PlatformerFeelRenderer.drawGhosts(gc, state.getGhosts(), camera2d.getX(),
+                camera2d.getY(), (graphics, ghostX, ghostY, facing) ->
+                        drawHumanPlatformerPlayer(graphics, ghostX, ghostY,
+                                player.getWidth(), player.getHeight(), facing, false,
+                                0, false, 0, 0, false, 1, 1));
+
         List<PlatformerActor> actors = new ArrayList<>();
         actors.add(new PlatformerActor(
                 null, py + player.getHeight(), px, py));
@@ -874,12 +809,13 @@ public class GameRenderer {
             double ey = actor.y();
             double ex = actor.screenX();
             if (actor.isPlayer()) {
-                if (!player.isInvincible() || player.isFlashVisible()) {
+                if (!player.isDead() && (!player.isInvincible() || player.isFlashVisible())) {
                     drawHumanPlatformerPlayer(gc, px, py,
                             player.getWidth(), player.getHeight(),
                             player.getFacing(), player.isCrouching(),
                             player.getWalkTimer(), player.isGrounded(), player.getVy(),
-                            player.getProjectileCooldown(), player.isJetpacking());
+                            player.getProjectileCooldown(), player.isJetpacking(),
+                            state.getSquash().getScaleX(), state.getSquash().getScaleY());
                 }
                 continue;
             }
@@ -904,6 +840,11 @@ public class GameRenderer {
             drawEnemyLandingEffect(
                     gc, enemy, ex + enemy.getWidth() / 2,
                     ey + enemy.getHeight());
+            if (enemy.getAnimation().isShotPending()) {
+                PlatformerFeelRenderer.drawEnemyTelegraph(gc, camera2d.getX(), camera2d.getY(),
+                        enemy.getMuzzleX(), enemy.getMuzzleY(), enemy.getShotTargetX(),
+                        enemy.getShotTargetY(), enemy.getAnimation().getShootProgress());
+            }
             drawPlatformerEnemy(gc, enemy, ex, ey);
 
             double barWidth = enemy.getWidth();
@@ -940,6 +881,9 @@ public class GameRenderer {
                     state.getPortalHeight() + 16);
         }
 
+        particleRenderer.render(gc, state.getParticles(), camera2d.getX(), camera2d.getY());
+        gc.restore();
+
         gc.setTextAlign(TextAlignment.CENTER);
         gc.setFill(Color.color(1, 1, 1, 0.95));
         gc.setFont(Font.font("Courier New", FontWeight.BOLD, 17));
@@ -956,12 +900,15 @@ public class GameRenderer {
 
         gc.setFont(Font.font("Courier New", 14));
         gc.setFill(Color.color(1, 1, 1, 0.95));
-        gc.fillText("A/D Move  W Jump  S Crouch  P Attack  H Test Damage  J Test Laser  I Takeoff",
+        gc.fillText("A/D Move  W Jump  S Crouch  E Dash  P Attack  H Test Damage  J Test Laser  I Takeoff",
                 w / 2, 86);
         gc.setFill(Color.color(1, 1, 1, 0.65));
         gc.fillText("ESC - Pause", w / 2, h - 28);
         drawPlatformerHealthBar(gc, player);
         gc.restore();
+        PlatformerFeelRenderer.drawDamageVignette(gc, w, h, feel.getDamageFlash());
+        PlatformerFeelRenderer.drawCheckpointBanner(gc, w, h, feel.getCheckpointBanner(),
+                state.getCheckpointIndex(), state.getCheckpointCount());
     }
 
     private void drawPlatformerRelay(GraphicsContext gc, double x, double y,
@@ -1230,9 +1177,13 @@ public class GameRenderer {
                                            double width, double height,
                                            int facing, boolean crouching,
                                            double walkTimer, boolean grounded, double vy,
-                                           double projectileCooldown, boolean jetpacking) {
+                                           double projectileCooldown, boolean jetpacking,
+                                           double squashX, double squashY) {
         gc.save();
         gc.translate(px + width / 2, py);
+        gc.translate(0, height);
+        gc.scale(squashX, squashY);
+        gc.translate(0, -height);
         gc.scale(facing, 1);
         gc.setLineJoin(StrokeLineJoin.ROUND);
         gc.setLineCap(StrokeLineCap.ROUND);
@@ -1268,25 +1219,37 @@ public class GameRenderer {
         double nozzleY = packY + packH;
 
         if (jetpacking) {
-            double flameLength = ((13.0 + Math.min(Math.abs(vy) / 520.0, 1.0) * 14.0)
-                    + 1.6 * Math.sin(t * 38) + Math.sin(t * 61)) * scale;
-            gc.setFill(pRad(0, 0,
-                    pSt(0, pRgba(1, 0.65, 0.2, 0.32)),
-                    pSt(1, pRgba(1, 0.4, 0, 0))));
-            gc.fillOval(nozzleX - 4.8 * scale, nozzleY - 2.4 * scale,
-                    9.6 * scale, flameLength + 4.8 * scale);
-            pFlame(gc, nozzleX, nozzleY, 2.6 * scale, flameLength,
+            double flicker = Math.sin(t * 37) * 1.8 + Math.sin(t * 71) * 1.1;
+            double flameLength = (15.0 + Math.min(Math.abs(vy) / 520.0, 1.0) * 15.0
+                    + flicker) * scale;
+            double flameWidth = (2.8 + 0.25 * Math.sin(t * 29)) * scale;
+            pFlame(gc, nozzleX, nozzleY, flameWidth, flameLength,
+                    pLin(0, 0, 0, 1,
+                            pSt(0, pRgba(1, 0.92, 0.58, 0.96)),
+                            pSt(0.22, Color.web("#ffdb62")),
+                            pSt(0.62, Color.web("#ff741f", 0.88)),
+                            pSt(1, pRgba(1, 0.24, 0.05, 0))));
+            pFlame(gc, nozzleX + 0.45 * scale, nozzleY, 1.65 * scale,
+                    flameLength * (0.56 + 0.05 * Math.sin(t * 43)),
+                    pLin(0, 0, 0, 1,
+                            pSt(0, Color.web("#fffbd0")),
+                            pSt(0.48, Color.web("#fff0a0")),
+                            pSt(1, pRgba(1, 0.67, 0.16, 0))));
+            pFlame(gc, nozzleX - 1.45 * scale, nozzleY + 1.0 * scale,
+                    0.78 * scale, flameLength * (0.42 + 0.08 * Math.sin(t * 53)),
+                    pLin(0, 0, 0, 1,
+                            pSt(0, Color.web("#ffb52e", 0.9)),
+                            pSt(1, pRgba(1, 0.36, 0.08, 0))));
+            pFlame(gc, nozzleX + 1.5 * scale, nozzleY + 0.6 * scale,
+                    0.7 * scale, flameLength * (0.38 + 0.08 * Math.sin(t * 47 + 1)),
+                    pLin(0, 0, 0, 1,
+                            pSt(0, Color.web("#ffb52e", 0.88)),
+                            pSt(1, pRgba(1, 0.36, 0.08, 0))));
+            pFlame(gc, nozzleX, nozzleY, 0.62 * scale, flameLength * 0.40,
                     pLin(0, 0, 0, 1,
                             pSt(0, p.flameCore()),
-                            pSt(0.12, Color.web("#fff6b0")),
-                            pSt(0.45, Color.web("#ffb02e")),
-                            pSt(0.80, pRgba(1, 0.35, 0.05, 0.55)),
-                            pSt(1, pRgba(1, 0.2, 0, 0))));
-            pFlame(gc, nozzleX, nozzleY, 1.3 * scale, flameLength * 0.55,
-                    pLin(0, 0, 0, 1,
-                            pSt(0, Color.WHITE),
-                            pSt(0.6, Color.web("#fff3a0")),
-                            pSt(1, pRgba(1, 0.9, 0.4, 0))));
+                            pSt(0.55, Color.web("#e9fbff")),
+                            pSt(1, pRgba(0.55, 0.92, 1, 0))));
         } else {
             gc.setFill(pRad(0, 0,
                     pSt(0, pTint(p.glow(), 0.35)),
@@ -1511,17 +1474,15 @@ public class GameRenderer {
         if (flash > 0.02) {
             double mx = gunX + 31 * scale;
             double my = gunY + 2.6 * scale;
-            double fr = (3 + flash * 5) * scale;
-            gc.setFill(pRad(0, 0,
-                    pSt(0, pRgba(1, 1, 0.85, flash)),
-                    pSt(0.35, pRgba(1, 0.75, 0.2, 0.7 * flash)),
-                    pSt(1, pRgba(1, 0.4, 0, 0))));
-            gc.fillOval(mx - fr + 1.5 * scale, my - fr, fr * 2, fr * 2);
-            gc.setFill(pRgba(1, 0.95, 0.7, flash * 0.9));
+            gc.setFill(pLin(mx, my, mx + (12 + 8 * flash) * scale, my,
+                    pSt(0, pRgba(1, 1, 0.86, flash)),
+                    pSt(0.55, pRgba(1, 0.67, 0.16, flash * 0.9)),
+                    pSt(1, pRgba(1, 0.3, 0.04, 0))));
             gc.beginPath();
-            gc.moveTo(mx, my - 0.9 * scale);
-            gc.lineTo(mx + (2 + 6 * flash) * scale, my);
-            gc.lineTo(mx, my + 0.9 * scale);
+            gc.moveTo(mx - scale, my);
+            gc.lineTo(mx + (5 + 6 * flash) * scale, my - 1.5 * scale);
+            gc.lineTo(mx + (12 + 8 * flash) * scale, my);
+            gc.lineTo(mx + (5 + 6 * flash) * scale, my + 1.5 * scale);
             gc.closePath();
             gc.fill();
         }
@@ -1662,99 +1623,9 @@ public class GameRenderer {
     public void renderTakeoff(Ship ship, String planetName, double progress,
                               double w, double h) {
         if (gc == null) return;
-        renderBiomeSkyAndGround(planetName, w, h);
-
-        double groundY = h * AnimationConfig.GROUND_LINE_FRACTION;
-        double groundShipY = groundY - AnimationConfig.SHIP_HEIGHT * 0.82;
-        double shake = 0;
-        if (progress >= AnimationConfig.TAKEOFF_SHAKE_START
-                && progress <= AnimationConfig.TAKEOFF_SHAKE_END) {
-            shake = Math.sin(progress * 90) * 4.5;
-        }
-
-        double scale = 1.0;
-        double y = groundShipY;
-        if (progress >= AnimationConfig.TAKEOFF_EXIT_START) {
-            double exit = (progress - AnimationConfig.TAKEOFF_EXIT_START)
-                    / (1 - AnimationConfig.TAKEOFF_EXIT_START);
-            y = groundShipY - exit * (groundShipY + 180);
-            scale = 1 - exit * 0.78;
-        }
-
-        boolean enginesOn = progress >= AnimationConfig.TAKEOFF_SHAKE_START;
-        shipRenderer.renderAtScreen(gc, ship, w / 2 + shake,
-                y + AnimationConfig.SHIP_HEIGHT * 0.28 * scale,
-                -Math.PI / 2,
-                AnimationConfig.SHIP_WIDTH / 22.0 * scale, enginesOn);
-
-        if (progress < 0.38) {
-            double dustProgress = progress / 0.38;
-            drawDustPuff(w / 2, groundY,
-                    1 - dustProgress);
-        }
-
-        drawTransitionLabel("TAKING OFF FROM " + planetName.toUpperCase(),
-                w / 2, h * 0.18, 0.95);
-        drawTransitionFade(progress, w, h);
+        transitionRenderer.renderTakeoff(gc, ship, planetName, progress, w, h);
     }
 
-    private void drawTransitionLabel(String text, double x, double y,
-                                     double opacity) {
-        gc.save();
-        gc.setTextAlign(TextAlignment.CENTER);
-        gc.setFill(Color.color(1, 1, 1, opacity));
-        gc.setFont(Font.font("Courier New", FontWeight.BOLD, 22));
-        gc.fillText(text, x, y);
-        gc.restore();
-    }
-
-    private void drawTransitionFade(double progress, double w, double h) {
-        if (progress < AnimationConfig.FADE_START) return;
-        double fade = (progress - AnimationConfig.FADE_START)
-                / (1 - AnimationConfig.FADE_START);
-        gc.setFill(Color.web("#ffffff",
-                Math.clamp(fade * 0.85, 0, 0.85)));
-        gc.fillRect(0, 0, w, h);
-    }
-
-    private void renderBiomeSkyAndGround(String planetName, double w, double h) {
-        Biome biome = BiomeRegistry.forPlanet(planetName);
-        if (biome == null) {
-            biome = BiomeRegistry.forPlanet("Earth");
-        }
-
-        gc.save();
-        LinearGradient sky = new LinearGradient(
-                0, 0, 0, h, false, CycleMethod.NO_CYCLE,
-                new Stop(0, biome.skyTop()),
-                new Stop(1, biome.skyBottom()));
-        gc.setFill(sky);
-        gc.fillRect(0, 0, w, h);
-
-        double groundY = h * AnimationConfig.GROUND_LINE_FRACTION;
-        gc.setFill(biome.ground());
-        gc.fillRect(0, groundY, w, h - groundY);
-        gc.setFill(biome.platform());
-        gc.fillRect(0, groundY, w, 10);
-        gc.setStroke(biome.accent());
-        gc.setLineWidth(2);
-        gc.strokeLine(0, groundY, w, groundY);
-        gc.restore();
-    }
-
-    private void drawDustPuff(double cx, double groundY, double strength) {
-        gc.save();
-        gc.setFill(Color.web("#e3d2b3",
-                Math.max(0, strength * 0.75)));
-        for (int i = -3; i <= 3; i++) {
-            double size = 10 + Math.abs(i) * 2;
-            double rise = (1 - strength) * (8 + Math.abs(i) * 3);
-            gc.fillOval(cx + i * 13 - size / 2,
-                    groundY - size - rise,
-                    size, size * 0.55);
-        }
-        gc.restore();
-    }
 
     private void drawPlanetGravityZone(GraphicsContext gc, Planet p, Ship ship) {
         double sx = camera.toScreenX(p.getX());
@@ -1810,7 +1681,6 @@ public class GameRenderer {
                 gc.setTextAlign(javafx.scene.text.TextAlignment.CENTER);
                 gc.fillText("DANGER — LOCKED", sx, labelY);
                 gc.setTextAlign(javafx.scene.text.TextAlignment.LEFT);
-
             } else {
                 gc.setStroke(Color.color(1, 0.2, 0.2, 0.18));
                 gc.setLineWidth(1.0);
@@ -1830,12 +1700,20 @@ public class GameRenderer {
         double dy      = ship.getY() - star.getY();
         boolean inside = Math.sqrt(dx*dx + dy*dy) < star.getGravityRadius();
 
+        double pulse = 0.5 + 0.5 * Math.sin(System.nanoTime() / 1e9 * 2.8);
         gc.setStroke(inside
-                ? Color.color(1, 0.4, 0.0, 0.8)
-                : Color.color(1, 0.5, 0.1, 0.12));
-        gc.setLineWidth(inside ? 2.0 : 1.0);
+                ? Color.color(1, 0.12, 0.015, 0.68 + pulse * 0.25)
+                : Color.color(1, 0.38, 0.08, 0.16));
+        gc.setLineWidth(inside ? 2.0 + pulse * 0.8 : 1.0);
         gc.setLineDashes(inside ? 0 : 6);
         gc.strokeOval(sx - r, sy - r, r*2, r*2);
         gc.setLineDashes(0);
+        if (inside) {
+            gc.setTextAlign(TextAlignment.CENTER);
+            gc.setFont(Font.font("Courier New", FontWeight.BOLD, 12));
+            gc.setFill(Color.color(1, 0.24, 0.08, 0.85));
+            gc.fillText("DANGER — SOLAR GRAVITY", sx, sy - r - 16);
+            gc.setTextAlign(TextAlignment.LEFT);
+        }
     }
 }

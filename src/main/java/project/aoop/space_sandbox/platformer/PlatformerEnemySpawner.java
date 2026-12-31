@@ -5,7 +5,9 @@ import project.aoop.space_sandbox.config.PhysicsConfig.PlatformerPlanetDifficult
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Places the configured number of enemies on clear, standable level surfaces.
@@ -17,21 +19,29 @@ public class PlatformerEnemySpawner {
     private static final double SEARCH_STEP = 20.0;
     private static final double SPAWN_SCAN_STEP =
             PhysicsConfig.PLATFORMER_ENEMY_MIN_SPAWN_SPACING / 2.0;
+    private static final double TILE_INDEX_CELL_SIZE =
+            PhysicsConfig.PLATFORMER_ENEMY_MIN_SPAWN_SPACING;
 
     public List<PlatformerEnemy> spawn(
             GeneratedLevel level, double startX,
-            PlatformerPlanetDifficulty difficulty) {
-        int enemyCount = PhysicsConfig.PLATFORMER_ENEMY_COUNT_PER_LEVEL;
+            PlatformerPlanetDifficulty difficulty, int enemyCount) {
+        if (enemyCount < 0) {
+            throw new IllegalArgumentException("Enemy count cannot be negative");
+        }
+        if (enemyCount == 0) return List.of();
+
+        TileSpatialIndex tileIndex = new TileSpatialIndex(level.tiles());
         List<SpawnPosition> validPositions = validateCandidates(
                 collectSpacedPositions(level, startX,
-                        PhysicsConfig.PLATFORMER_ENEMY_MIN_SPAWN_SPACING),
+                        PhysicsConfig.PLATFORMER_ENEMY_MIN_SPAWN_SPACING,
+                        tileIndex),
                 level, difficulty);
 
         if (validPositions.size() < enemyCount) {
             double fallbackSpacing =
                     PhysicsConfig.PLATFORMER_ENEMY_MIN_PLATFORM_WIDTH;
             for (SpawnPosition candidate : collectSpacedPositions(
-                    level, startX, fallbackSpacing)) {
+                    level, startX, fallbackSpacing, tileIndex)) {
                 if (validPositions.size() >= enemyCount) break;
                 if (validPositions.contains(candidate)
                         || isTooClose(candidate, validPositions, fallbackSpacing)) {
@@ -54,8 +64,17 @@ public class PlatformerEnemySpawner {
                             + " after movement validation");
         }
 
-        List<SpawnPosition> selectedPositions =
-                evenlySelect(validPositions, enemyCount);
+        List<SpawnPosition> squadPositions = null;
+        if (PhysicsConfig.PLATFORMER_ENEMY_SQUAD_SIZE > 1) {
+            List<SpawnPosition> fineCandidates = validateCandidates(
+                    collectSpacedPositions(level, startX, SPAWN_SCAN_STEP, tileIndex),
+                    level, difficulty);
+            squadPositions = Squads.select(fineCandidates, enemyCount,
+                    PhysicsConfig.PLATFORMER_ENEMY_SQUAD_SIZE);
+            if (squadPositions != null) validPositions = fineCandidates;
+        }
+        List<SpawnPosition> selectedPositions = squadPositions != null
+                ? squadPositions : evenlySelect(validPositions, enemyCount);
         List<SpawnPosition> positionsToTry =
                 new ArrayList<>(selectedPositions);
         for (SpawnPosition position : validPositions) {
@@ -110,7 +129,8 @@ public class PlatformerEnemySpawner {
     }
 
     private List<SpawnPosition> collectSpacedPositions(
-            GeneratedLevel level, double startX, double spacing) {
+            GeneratedLevel level, double startX, double spacing,
+            TileSpatialIndex tileIndex) {
         List<SpawnPosition> candidates = new ArrayList<>();
         double firstX = startX
                 + PhysicsConfig.PLATFORMER_ENEMY_START_SAFE_RADIUS
@@ -118,7 +138,7 @@ public class PlatformerEnemySpawner {
         double lastX = level.width() - PhysicsConfig.PLATFORMER_ENEMY_WIDTH;
         for (double scanX = firstX; scanX <= lastX;
              scanX += SPAWN_SCAN_STEP) {
-            SpawnPosition candidate = findPosition(level, scanX);
+            SpawnPosition candidate = findPosition(level, scanX, tileIndex);
             double center = candidate == null ? 0
                     : candidate.x() + PhysicsConfig.PLATFORMER_ENEMY_WIDTH / 2;
             if (candidate != null
@@ -205,7 +225,8 @@ public class PlatformerEnemySpawner {
                 difficulty.planetName(), position.x(), reason);
     }
 
-    private SpawnPosition findPosition(GeneratedLevel level, double targetX) {
+    private SpawnPosition findPosition(
+            GeneratedLevel level, double targetX, TileSpatialIndex tileIndex) {
         int searchSteps = (int) Math.ceil(
                 SPAWN_SCAN_STEP / SEARCH_STEP);
         List<SpawnPosition> candidates = new ArrayList<>();
@@ -215,7 +236,7 @@ public class PlatformerEnemySpawner {
                     * (step % 2 == 1 ? 1 : -1);
             double centerX = targetX + offset;
             if (centerX < 0 || centerX > level.width()) continue;
-            SpawnPosition position = positionOnSurface(level, centerX);
+            SpawnPosition position = positionOnSurface(tileIndex, centerX);
             if (position != null) candidates.add(position);
         }
         return candidates.stream()
@@ -224,14 +245,13 @@ public class PlatformerEnemySpawner {
                 .orElse(null);
     }
 
-    private SpawnPosition positionOnSurface(GeneratedLevel level,
+    private SpawnPosition positionOnSurface(TileSpatialIndex tileIndex,
                                             double targetCenterX) {
         double width = PhysicsConfig.PLATFORMER_ENEMY_WIDTH;
         double height = PhysicsConfig.PLATFORMER_ENEMY_HEIGHT;
         List<SpawnPosition> candidates = new ArrayList<>();
 
-        for (PlatformerTile support : level.tiles()) {
-            if (!isStandable(support)) continue;
+        for (PlatformerTile support : tileIndex.standableTiles()) {
             double left = support.x();
             double right = support.x() + support.width();
             if (right - left
@@ -254,7 +274,7 @@ public class PlatformerEnemySpawner {
 
             double y = support.y() - height;
             if (overlapsOtherTile(
-                    level.tiles(), support,
+                    tileIndex, support,
                     patrolLeft, y, patrolRight - patrolLeft, height)) {
                 continue;
             }
@@ -267,24 +287,68 @@ public class PlatformerEnemySpawner {
                 .orElse(null);
     }
 
-    private boolean overlapsOtherTile(List<PlatformerTile> tiles,
+    private boolean overlapsOtherTile(TileSpatialIndex tileIndex,
                                       PlatformerTile support,
                                       double x, double y,
                                       double width, double height) {
-        for (PlatformerTile tile : tiles) {
-            if (tile == support || !isStandable(tile)) continue;
-            boolean overlaps = x < tile.x() + tile.width()
-                    && x + width > tile.x()
-                    && y < tile.y() + tile.height()
-                    && y + height > tile.y();
-            if (overlaps) return true;
-        }
-        return false;
+        return tileIndex.overlapsOtherTile(support, x, y, width, height);
     }
 
     private boolean isStandable(PlatformerTile tile) {
         return tile.kind() == PlatformerTile.Kind.GROUND
                 || tile.kind() == PlatformerTile.Kind.PLATFORM;
+    }
+
+    private final class TileSpatialIndex {
+        private final List<PlatformerTile> standableTiles;
+        private final Map<Integer, List<PlatformerTile>> byCenterCell =
+                new HashMap<>();
+        private final double maxTileWidth;
+
+        private TileSpatialIndex(List<PlatformerTile> tiles) {
+            standableTiles = tiles.stream()
+                    .filter(PlatformerEnemySpawner.this::isStandable)
+                    .toList();
+            maxTileWidth = standableTiles.stream()
+                    .mapToDouble(PlatformerTile::width)
+                    .max()
+                    .orElse(0);
+            for (PlatformerTile tile : standableTiles) {
+                int cell = cellFor(tile.x() + tile.width() / 2);
+                byCenterCell.computeIfAbsent(cell, ignored -> new ArrayList<>())
+                        .add(tile);
+            }
+        }
+
+        private List<PlatformerTile> standableTiles() {
+            return standableTiles;
+        }
+
+        private boolean overlapsOtherTile(PlatformerTile support,
+                                          double x, double y,
+                                          double width, double height) {
+            double right = x + width;
+            int firstCell = cellFor(x - maxTileWidth / 2);
+            int lastCell = cellFor(right + maxTileWidth / 2);
+            for (int cell = firstCell; cell <= lastCell; cell++) {
+                List<PlatformerTile> candidates = byCenterCell.get(cell);
+                if (candidates == null) continue;
+                for (PlatformerTile tile : candidates) {
+                    if (tile == support) continue;
+                    if (x < tile.x() + tile.width()
+                            && right > tile.x()
+                            && y < tile.y() + tile.height()
+                            && y + height > tile.y()) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        private int cellFor(double x) {
+            return (int) Math.floor(x / TILE_INDEX_CELL_SIZE);
+        }
     }
 
     private record SpawnPosition(

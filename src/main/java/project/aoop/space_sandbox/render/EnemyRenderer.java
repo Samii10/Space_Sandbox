@@ -15,6 +15,7 @@ import org.springframework.stereotype.Component;
 import project.aoop.space_sandbox.config.PhysicsConfig;
 import project.aoop.space_sandbox.camera.GameCamera;
 import project.aoop.space_sandbox.entity.EnemyKind;
+import project.aoop.space_sandbox.entity.EnemyRole;
 import project.aoop.space_sandbox.entity.EnemyShip;
 import project.aoop.space_sandbox.entity.EnemyShip.LaserState;
 import project.aoop.space_sandbox.entity.Ship;
@@ -37,6 +38,8 @@ public class EnemyRenderer {
     private static final Pal P_LOW   = new Pal(Color.web("#e0201b"), Color.web("#ffb347"), Color.web("#6b1a08"));
     private static final Pal P_MID   = new Pal(Color.web("#b3122e"), Color.web("#ff7a8a"), Color.web("#4a0614"));
     private static final Pal P_FINAL = new Pal(Color.web("#ff1f1f"), Color.web("#fff0e0"), Color.web("#8a0000"));
+    private static final Pal P_RUSHER = new Pal(Color.web("#ff7a00"), Color.web("#ffd27a"), Color.web("#6b3200"));
+    private static final Pal P_SNIPER = new Pal(Color.web("#9b5cff"), Color.web("#d9c2ff"), Color.web("#3a1c6e"));
 
     private static final Color OUTLINE = Color.web("#000000");
     private static final Color DEEP    = Color.web("#07070a");
@@ -61,6 +64,14 @@ public class EnemyRenderer {
             case BOSS_MID   -> P_MID;
             case BOSS_FINAL -> P_FINAL;
         };
+    }
+
+    private static Pal palFor(EnemyShip enemy) {
+        if (enemy.getKind() == EnemyKind.GRUNT) {
+            if (enemy.getRole() == EnemyRole.RUSHER) return P_RUSHER;
+            if (enemy.getRole() == EnemyRole.SNIPER) return P_SNIPER;
+        }
+        return palFor(enemy.getKind());
     }
 
     public void render(GraphicsContext gc, Ship player) {
@@ -176,7 +187,7 @@ public class EnemyRenderer {
 
     private void drawShip(GraphicsContext gc, EnemyShip e, double sx, double sy,
                           double unit, double t) {
-        Pal p = palFor(e.getKind());
+        Pal p = palFor(e);
 
         gc.save();
         gc.translate(sx, sy);
@@ -300,18 +311,6 @@ public class EnemyRenderer {
         }
     }
 
-    public void renderGruntCutscene(GraphicsContext gc, double sx, double sy,
-                                    double angleRad, double unit,
-                                    boolean thrusting, double t) {
-        gc.save();
-        gc.translate(sx, sy);
-        gc.rotate(Math.toDegrees(angleRad) + 90.0);
-        gc.scale(unit, unit);
-        gc.setLineJoin(StrokeLineJoin.ROUND);
-        gc.setLineCap(StrokeLineCap.ROUND);
-        drawGruntBody(gc, P_GRUNT, t, thrusting, 0.0, 0.0);
-        gc.restore();
-    }
 
     private void gruntWingPath(GraphicsContext gc, double s) {
         gc.beginPath();
@@ -865,6 +864,15 @@ public class EnemyRenderer {
     // ═════════════════════════════════════════════════════════════════════
 
     private void drawLaser(GraphicsContext gc, EnemyShip e, Pal p, double t) {
+        if (e.getLunge() == EnemyShip.Lunge.WINDUP) {
+            double progress = 1.0 - e.getLungeTimer() / EnemyShip.LUNGE_WINDUP;
+            gc.save();
+            gc.rotate(Math.toDegrees(e.getLungeAngle() - e.getAngle()));
+            gc.setStroke(tint(p.hot(), 0.25 + 0.6 * progress));
+            gc.setLineWidth(0.6 + 1.4 * progress);
+            gc.strokeLine(0, 0, 0, -EnemyShip.LUNGE_LENGTH / e.getUnitScale());
+            gc.restore();
+        }
         LaserState s = e.getLaserState();
         if (s == LaserState.IDLE) return;
 

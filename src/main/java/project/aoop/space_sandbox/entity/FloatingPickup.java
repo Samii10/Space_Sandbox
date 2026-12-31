@@ -1,9 +1,6 @@
 package project.aoop.space_sandbox.entity;
 
 public final class FloatingPickup {
-    public record Snapshot(String id, double x, double y, double vx, double vy,
-                           double age) {}
-
     private final String id;
     private double x;
     private double y;
@@ -37,12 +34,4 @@ public final class FloatingPickup {
     public double vy() { return vy; }
     public double age() { return age; }
     public void setPosition(double x, double y) { this.x = x; this.y = y; }
-    public Snapshot snapshot() { return new Snapshot(id, x, y, vx, vy, age); }
-
-    public static FloatingPickup restore(Snapshot snapshot) {
-        FloatingPickup pickup = new FloatingPickup(snapshot.id(), snapshot.x(),
-                snapshot.y(), snapshot.vx(), snapshot.vy());
-        pickup.age = Math.max(0, snapshot.age());
-        return pickup;
-    }
 }

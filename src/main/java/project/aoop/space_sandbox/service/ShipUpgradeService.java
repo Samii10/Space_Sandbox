@@ -15,6 +15,9 @@ public class ShipUpgradeService {
 
     private final PlayerProfile profile;
     private final ShipStats stats;
+    private final int[] grantedLevelScrap = new int[UpgradeConfig.CAMPAIGN_GRANT_LEVEL_COUNT + 1];
+    private final int[] grantedLevelCores = new int[UpgradeConfig.CAMPAIGN_GRANT_LEVEL_COUNT + 1];
+    private final boolean[] levelGrantApplied = new boolean[UpgradeConfig.CAMPAIGN_GRANT_LEVEL_COUNT + 1];
 
     @Autowired
     public ShipUpgradeService(PlayerProfile profile, ShipStats stats) {
@@ -29,16 +32,11 @@ public class ShipUpgradeService {
         this.stats = new ShipStats(localProfile, levels);
     }
 
-    public PlayerProfile getProfile() { return profile; }
     public ShipStats getStats() { return stats; }
     public int getRank(UpgradeConfig.NodeId id) { return profile.getRank(id); }
     public int getScrap() { return profile.getScrap(); }
     public int getAlienCores() { return profile.getAlienCores(); }
     public boolean isLaserUnlocked() { return profile.isLaserUnlocked(); }
-    public void setLaserUnlocked(boolean unlocked) { profile.setLaserUnlocked(unlocked); }
-    public void addScrap(int amount) { profile.addScrap(amount); }
-    public void addAlienCores(int amount) { profile.addAlienCores(amount); }
-
     public int getNextScrapCost(UpgradeConfig.NodeId id) {
         return nextCost(id, UpgradeConfig.SCRAP_COSTS);
     }
@@ -60,9 +58,9 @@ public class ShipUpgradeService {
             return PurchaseStatus.LASER_LOCKED;
         }
         int nextRank = rank + 1;
-        if (playerLevel < nextRank) return PurchaseStatus.LEVEL_TOO_LOW;
+        if (playerLevel < nextRank + 1) return PurchaseStatus.LEVEL_TOO_LOW;
         UpgradeConfig.NodeId prerequisite = definition.prerequisite();
-        if (prerequisite != null && profile.getRank(prerequisite) < 2) {
+        if (prerequisite != null && profile.getRank(prerequisite) < 1) {
             return PurchaseStatus.PREREQUISITE_MISSING;
         }
         if (profile.getScrap() < getNextScrapCost(id)) return PurchaseStatus.NOT_ENOUGH_SCRAP;
@@ -80,28 +78,47 @@ public class ShipUpgradeService {
         return true;
     }
 
-    /** Development shortcut: adds a fixed test grant to the local player. */
-    public void debugGrant() {
-        profile.addScrap(500);
-        profile.addAlienCores(5);
-    }
-
-    /** Grants the currencies needed to reach the upgrade tier for a campaign level. */
+    /** Funds one next-rank purchase for each weapon upgrade available at this level. */
     public void grantLevelResources(int level) {
-        int tier = Math.max(0, Math.min(level, UpgradeConfig.SCRAP_COSTS.length - 1));
-        profile.addScrap(UpgradeConfig.SCRAP_COSTS[tier]);
-        profile.addAlienCores(UpgradeConfig.CORE_COSTS[tier]);
+        if (level < 2 || level > UpgradeConfig.CAMPAIGN_GRANT_LEVEL_COUNT
+                || levelGrantApplied[level]) return;
+
+        int scrapGrant = 0;
+        int coreGrant = 0;
+        for (UpgradeConfig.Definition definition : UpgradeConfig.definitions()) {
+            if (definition.branch() != UpgradeConfig.Branch.WEAPONS
+                    || (definition.laserLocked() && !profile.isLaserUnlocked())) continue;
+
+            int nextRank = profile.getRank(definition.id()) + 1;
+            if (nextRank > definition.maxRank() || nextRank + 1 > level) continue;
+            if (nextRank >= UpgradeConfig.SCRAP_COSTS.length
+                    || nextRank >= UpgradeConfig.CORE_COSTS.length) continue;
+            scrapGrant += UpgradeConfig.SCRAP_COSTS[nextRank];
+            coreGrant += UpgradeConfig.CORE_COSTS[nextRank];
+        }
+        grantedLevelScrap[level] = scrapGrant;
+        grantedLevelCores[level] = coreGrant;
+        levelGrantApplied[level] = true;
+        profile.addScrap(scrapGrant);
+        profile.addAlienCores(coreGrant);
     }
 
     /** Removes the currencies granted for the level being left. */
     public void removeLevelResources(int level) {
-        int tier = Math.max(0, Math.min(level, UpgradeConfig.SCRAP_COSTS.length - 1));
-        profile.removeScrap(UpgradeConfig.SCRAP_COSTS[tier]);
-        profile.removeAlienCores(UpgradeConfig.CORE_COSTS[tier]);
+        if (level < 2 || level > UpgradeConfig.CAMPAIGN_GRANT_LEVEL_COUNT
+                || !levelGrantApplied[level]) return;
+        profile.removeScrap(grantedLevelScrap[level]);
+        profile.removeAlienCores(grantedLevelCores[level]);
+        grantedLevelScrap[level] = 0;
+        grantedLevelCores[level] = 0;
+        levelGrantApplied[level] = false;
     }
 
     public void reset() {
         profile.reset();
+        java.util.Arrays.fill(grantedLevelScrap, 0);
+        java.util.Arrays.fill(grantedLevelCores, 0);
+        java.util.Arrays.fill(levelGrantApplied, false);
         stats.recalculate();
     }
 
@@ -109,8 +126,8 @@ public class ShipUpgradeService {
         return switch (status) {
             case READY -> "Ready to buy";
             case MAX_RANK -> "Maximum rank reached";
-            case LEVEL_TOO_LOW -> "Level too low";
-            case PREREQUISITE_MISSING -> "Prerequisite needs rank 2";
+            case LEVEL_TOO_LOW -> "Complete the previous level";
+            case PREREQUISITE_MISSING -> "Prerequisite needs rank 1";
             case LASER_LOCKED -> "Locked until the Warden is defeated";
             case NOT_ENOUGH_SCRAP -> "Not enough scrap";
             case NOT_ENOUGH_CORES -> "Not enough Alien Cores";

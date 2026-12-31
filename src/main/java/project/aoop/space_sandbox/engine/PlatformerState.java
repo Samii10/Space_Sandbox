@@ -2,11 +2,10 @@ package project.aoop.space_sandbox.engine;
 
 import org.springframework.stereotype.Component;
 import org.springframework.context.ApplicationEventPublisher;
+import project.aoop.space_sandbox.event.GameEvents;
 import project.aoop.space_sandbox.entity.Planet;
-import project.aoop.space_sandbox.entity.Ship;
 import project.aoop.space_sandbox.entity.SpaceReturnPoint;
 import project.aoop.space_sandbox.input.InputHandler;
-import project.aoop.space_sandbox.service.ShipService;
 import project.aoop.space_sandbox.service.LevelFlowService;
 import project.aoop.space_sandbox.service.LevelService;
 import project.aoop.space_sandbox.config.PhysicsConfig;
@@ -26,8 +25,14 @@ import project.aoop.space_sandbox.platformer.LevelCompleted;
 import project.aoop.space_sandbox.platformer.PlatformerDecoration;
 import project.aoop.space_sandbox.platformer.PlatformerRelay;
 import project.aoop.space_sandbox.platformer.PlatformerHealthPickup;
+import project.aoop.space_sandbox.platformer.CheckpointTracker;
+import project.aoop.space_sandbox.platformer.GameFeel;
+import project.aoop.space_sandbox.platformer.GhostTrail;
+import project.aoop.space_sandbox.platformer.ParticleSystem;
+import project.aoop.space_sandbox.platformer.PlayerController;
+import project.aoop.space_sandbox.platformer.SquashSpring;
+import project.aoop.space_sandbox.platformer.TileWindow;
 import project.aoop.space_sandbox.render.PlatformerRenderCache;
-import project.aoop.space_sandbox.story.StoryEvents;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -46,13 +51,11 @@ public class PlatformerState {
             System.getLogger(PlatformerState.class.getName());
 
     private final GameStateManager stateManager;
-    private final ShipService shipService;
     private final InputHandler input;
     private Planet planet;
     private SpaceReturnPoint returnPoint;
-    private boolean escapeHeld;
-    private boolean testDamageHeld;
-    private boolean testLaserHeld;
+    private boolean developerNoDamage;
+    private boolean developerNoEnemies;
     private final PlatformerPlayer player = new PlatformerPlayer(
             START_PLAYER_X, 0);
     private final PlatformerCamera camera = new PlatformerCamera(
@@ -66,9 +69,11 @@ public class PlatformerState {
     private final List<PlatformerEnemy> nearbyEnemies = new ArrayList<>();
     private final List<PlatformerEnemy> nearbyEnemiesView =
             Collections.unmodifiableList(nearbyEnemies);
-    private final PlatformerEnemySpawner enemySpawner =
-            new PlatformerEnemySpawner();
-    private final TakeoffTransitionState takeoffTransition;
+    private final List<PlatformerTile> tilesView = Collections.unmodifiableList(tiles);
+    private final List<PlatformerProjectile> projectilesView = Collections.unmodifiableList(projectiles);
+    private final List<PlatformerHealthPickup> healthPickupsView =
+            Collections.unmodifiableList(healthPickups);
+    private final PlatformerEntryPreparer entryPreparer;
     private double accumulator;
     private int enemyTargetCount;
     private int enemiesDefeated;
@@ -82,19 +87,62 @@ public class PlatformerState {
     private LevelCompleted completion;
     private PlatformerRelay relay;
     private Biome pendingBiome;
-    private CompletableFuture<PreparedPlatformerEntry> pendingEntry;
-    private final LevelGenerator levelGenerator;
+    private CompletableFuture<PlatformerEntryPreparer.PreparedPlatformerEntry> pendingEntry;
     private final PlatformerRenderCache renderCache;
     private final LevelCompletedHandler levelCompletedHandler;
     private final LevelFlowService levelFlow;
     private final LevelService levels;
     private final ApplicationEventPublisher events;
     private boolean groundClearReported;
+    private final PlayerController controller = new PlayerController();
+    private final GameFeel feel = new GameFeel();
+    private final ParticleSystem particles = new ParticleSystem(1200);
+    private final SquashSpring squash = new SquashSpring();
+    private final GhostTrail ghosts = new GhostTrail();
+    private TileWindow tileWindow;
+    private final List<PlatformerTile> localTiles = new ArrayList<>();
+    private CheckpointTracker checkpoints;
+    private double deathTimer;
+    private double lastSafeX = START_PLAYER_X;
+    private double lastSafeY = START_PLAYER_Y;
+    private double safeTimer;
+    private double ghostTimer;
+    private final PlayerController.Events playerEvents = new PlayerController.Events() {
+        @Override public void jumped(PlatformerPlayer value) {
+            squash.punch(0.8, 1.25);
+            particles.landDust(feetX(), feetY(), 0.2);
+        }
+
+        @Override public void landed(PlatformerPlayer value, double impact) {
+            double strength = Math.min(1, impact / PhysicsConfig.PLATFORMER_MAX_FALL_SPEED);
+            if (impact > 250) {
+                squash.punch(1 + 0.35 * strength, 1 - 0.28 * strength);
+                particles.landDust(feetX(), feetY(), strength);
+                feel.addTrauma(0.12 * strength);
+            }
+        }
+
+        @Override public void dashStarted(PlatformerPlayer value) {
+            particles.dashBurst(feetX(), value.getY() + value.getHeight() * 0.5,
+                    value.getDashDir());
+            feel.addTrauma(0.1);
+            ghostTimer = 0;
+        }
+
+        @Override public void headBonk(PlatformerPlayer value) {
+            particles.sparks(value.getX() + value.getWidth() / 2, value.getY(),
+                    0, 1, 0.8, 4, ParticleSystem.PAL_WHITE);
+        }
+
+        @Override public void fellIntoPit(PlatformerPlayer value) { onPitFall(); }
+
+        @Override public void footstep(PlatformerPlayer value) {
+            particles.dust(feetX(), feetY(), value.getFacing(), 1);
+        }
+    };
 
     public PlatformerState(GameStateManager stateManager,
-                           ShipService shipService,
                            InputHandler input,
-                           TakeoffTransitionState takeoffTransition,
                            LevelGenerator levelGenerator,
                            LevelCompletedHandler levelCompletedHandler,
                            PlatformerRenderCache renderCache,
@@ -102,10 +150,9 @@ public class PlatformerState {
                            LevelService levels,
                            ApplicationEventPublisher events) {
         this.stateManager = stateManager;
-        this.shipService = shipService;
         this.input = input;
-        this.takeoffTransition = takeoffTransition;
-        this.levelGenerator = levelGenerator;
+        this.entryPreparer = new PlatformerEntryPreparer(
+                levelGenerator, new PlatformerEnemySpawner());
         this.levelCompletedHandler = levelCompletedHandler;
         this.renderCache = renderCache;
         this.levelFlow = levelFlow;
@@ -116,7 +163,6 @@ public class PlatformerState {
     public boolean prepareEntry(Planet planet, SpaceReturnPoint returnPoint) {
         this.planet = planet;
         this.returnPoint = returnPoint;
-        escapeHeld = false;
         accumulator = 0;
         relay = null;
         completion = null;
@@ -137,32 +183,20 @@ public class PlatformerState {
         int levelNumber = levels.getPlanetLevel(biome.name());
         boolean groundAlreadyCleared = levelFlow.isDone(levelNumber,
                 LevelFlowService.Step.GROUND_CLEARED);
-        int enemyCount = groundAlreadyCleared ? 0
+        int enemyCount = groundAlreadyCleared || developerNoEnemies ? 0
                 : PhysicsConfig.platformerEnemyCountForPlanet(biome.name());
-        pendingEntry = CompletableFuture.supplyAsync(() -> {
-            GeneratedLevel level = levelGenerator.generate(biome);
-            List<PlatformerEnemy> spawned = enemySpawner.spawn(
-                    level,
-                    START_PLAYER_X,
-                    PhysicsConfig.platformerDifficultyForPlanet(biome.name()),
-                    enemyCount);
-            return new PreparedPlatformerEntry(
-                    level,
-                    new LevelCompleted(biome.name(), biome.levelSeed()),
-                    spawned,
-                    enemyCount);
-        });
+        pendingEntry = entryPreparer.prepare(biome, enemyCount);
         return true;
     }
 
     public boolean applyPreparedEntry() {
-        CompletableFuture<PreparedPlatformerEntry> task = pendingEntry;
+        CompletableFuture<PlatformerEntryPreparer.PreparedPlatformerEntry> task = pendingEntry;
         if (task == null || !task.isDone()) return false;
 
         Biome biome = pendingBiome;
         pendingEntry = null;
         pendingBiome = null;
-        PreparedPlatformerEntry prepared;
+        PlatformerEntryPreparer.PreparedPlatformerEntry prepared;
         try {
             prepared = task.join();
         } catch (CompletionException failure) {
@@ -176,6 +210,10 @@ public class PlatformerState {
         generatedLevel = prepared.level();
         tiles.clear();
         tiles.addAll(generatedLevel.tiles());
+        tileWindow = new TileWindow(tiles);
+        checkpoints = CheckpointTracker.build(tiles, generatedLevel.width(),
+                PhysicsConfig.PLATFORMER_CHECKPOINT_SPACING, player.getWidth(),
+                PhysicsConfig.PLATFORMER_PLAYER_HEIGHT, START_PLAYER_X, START_PLAYER_Y);
         completion = prepared.completion();
         enemyTargetCount = prepared.enemyCount();
         enemiesDefeated = 0;
@@ -185,10 +223,11 @@ public class PlatformerState {
         groundClearReported = enemyTargetCount == 0
                 && levelFlow.isDone(levels.getPlanetLevel(biome.name()),
                 LevelFlowService.Step.GROUND_CLEARED);
-        relay = levelFlow.isRelaySpawned(levels.getPlanetLevel(biome.name()))
+        relay = levelFlow.hasActiveRelay(levels.getPlanetLevel(biome.name()))
                 ? new PlatformerRelay(generatedLevel.exitPortal()) : null;
         player.reset(START_PLAYER_X, START_PLAYER_Y);
         camera.reset();
+        resetJuice();
         projectiles.clear();
         laserPool.clear();
         enemies.clear();
@@ -196,126 +235,68 @@ public class PlatformerState {
         healthPickups.clear();
         for (PlatformerEnemy enemy : enemies) enemy.setActive(false);
         refreshNearbyEnemies();
+        if (developerNoEnemies && !groundClearReported) reportGroundCleared();
         stateManager.enterPlatformer();
         return true;
     }
 
-    private record PreparedPlatformerEntry(
-            GeneratedLevel level,
-            LevelCompleted completion,
-            List<PlatformerEnemy> enemies,
-            int enemyCount) {}
+    public void setDeveloperNoDamage(boolean enabled) {
+        developerNoDamage = enabled;
+    }
+
+    public void setDeveloperNoEnemies(boolean enabled) {
+        if (developerNoEnemies == enabled) return;
+        developerNoEnemies = enabled;
+        if (!enabled) return;
+        enemies.clear();
+        nearbyEnemies.clear();
+        projectiles.clear();
+        laserPool.clear();
+        enemyTargetCount = 0;
+        enemiesDefeated = 0;
+        if (!groundClearReported && planet != null && generatedLevel != null) {
+            reportGroundCleared();
+        }
+    }
+
 
     public void update(double dt, double viewportWidth, double viewportHeight) {
         if (input.takeoffPressed()) startTakeoff();
-        if (input.testDamagePressed()) {
-            if (!testDamageHeld) {
-                player.TakeDamage(10);
-                testDamageHeld = true;
-            }
-        } else {
-            testDamageHeld = false;
-        }
-        if (input.testLaserPressed()) {
-            if (!testLaserHeld) {
-                spawnTestLaser();
-                testLaserHeld = true;
-            }
-        } else {
-            testLaserHeld = false;
-        }
-
         camera.setViewport(viewportWidth, viewportHeight);
+        double simDt = feel.update(dt);
+        refreshLocalTiles();
         refreshNearbyEnemies();
         renderCache.prepare(this, viewportWidth, viewportHeight);
-        accumulator = Math.min(accumulator + dt,
+        accumulator = Math.min(accumulator + simDt,
                 PhysicsConfig.PLATFORMER_FIXED_STEP * 8);
         while (accumulator >= PhysicsConfig.PLATFORMER_FIXED_STEP) {
             updateFixed(PhysicsConfig.PLATFORMER_FIXED_STEP);
             accumulator -= PhysicsConfig.PLATFORMER_FIXED_STEP;
         }
+        updateVisuals(dt, simDt);
     }
 
     private void updateFixed(double dt) {
-        player.updateTimers(dt);
         updateSafeHealthRegeneration(dt);
         if (nightfallElapsed >= 0) {
             nightfallElapsed = Math.min(NIGHTFALL_DURATION,
                     nightfallElapsed + dt);
         }
+        if (player.isDead()) updateDeath(dt);
 
-        if (input.jumpPressed()) {
-            player.setJumpBufferTimer(PhysicsConfig.PLATFORMER_JUMP_BUFFER);
+        controller.step(dt, player,
+                new PlayerController.Controls(input.platformerLeft(), input.platformerRight(),
+                        input.jumpHeld(), input.crouchHeld(), input.platformerDashHeld()),
+                localTiles, getLevelWidth(), getLevelHeight(), playerEvents);
+        double playerBottomBeforeMove = controller.getBottomBeforeMove();
+        double playerVyBeforeMove = controller.getVyBeforeMove();
+        if (checkpoints != null && !player.isDead()
+                && checkpoints.update(player.getX() + player.getWidth() / 2)) {
+            onCheckpoint();
         }
+        trackSafeGround(dt);
 
-        if (player.isGrounded()) {
-            player.setCoyoteTimer(PhysicsConfig.PLATFORMER_COYOTE_TIME);
-        }
-
-        double direction = (input.platformerRight() ? 1 : 0)
-                - (input.platformerLeft() ? 1 : 0);
-        if (direction != 0) player.setFacing((int) Math.signum(direction));
-
-        boolean crouchInput = input.crouchHeld() && player.isGrounded();
-        if (crouchInput) {
-            player.setCrouching(true);
-        } else if (player.isCrouching() && hasHeadroom()) {
-            player.setCrouching(false);
-        }
-        boolean crouching = player.isCrouching();
-        double maxSpeed = crouching
-                ? PhysicsConfig.PLATFORMER_CROUCH_MAX_SPEED
-                : PhysicsConfig.PLATFORMER_MAX_SPEED;
-        double control = player.isGrounded()
-                ? 1.0
-                : PhysicsConfig.PLATFORMER_AIR_CONTROL;
-
-        double targetVx = direction * maxSpeed;
-        double difference = targetVx - player.getVx();
-        double acceleration = direction == 0
-                ? PhysicsConfig.PLATFORMER_DECEL
-                : PhysicsConfig.PLATFORMER_ACCEL * control;
-        double step = acceleration * dt;
-        if (Math.abs(difference) <= step) {
-            player.setVx(targetVx);
-        } else {
-            player.setVx(player.getVx()
-                    + Math.signum(difference) * step);
-        }
-
-        if (player.getJumpBufferTimer() > 0
-                && player.getCoyoteTimer() > 0) {
-            player.setVy(-PhysicsConfig.PLATFORMER_JUMP_SPEED);
-            player.setGrounded(false);
-            player.setCoyoteTimer(0);
-            player.setJumpBufferTimer(0);
-            player.setJumping(true);
-        }
-
-        boolean jetpacking = player.isJumping()
-                && !player.isGrounded()
-                && player.getVy() < 0;
-        player.setJetpacking(jetpacking);
-
-        double gravity = player.getVy() < 0
-                ? PhysicsConfig.PLATFORMER_RISING_GRAVITY
-                : PhysicsConfig.PLATFORMER_FALLING_GRAVITY;
-        double thrust = jetpacking
-                ? -PhysicsConfig.PLATFORMER_JETPACK_THRUST
-                : 0.0;
-        player.setVy(Math.max(
-                -PhysicsConfig.PLATFORMER_JETPACK_MAX_RISE_SPEED,
-                Math.min(PhysicsConfig.PLATFORMER_MAX_FALL_SPEED,
-                        player.getVy() + (gravity + thrust) * dt)));
-
-        double playerBottomBeforeMove =
-                player.getY() + player.getHeight();
-        double playerVyBeforeMove = player.getVy();
-        player.setGrounded(false);
-        movePlayerAxisX(dt);
-        movePlayerAxisY(dt);
-
-        if (input.attackPressed()
+        if (input.attackPressed() && !player.isDead() && !player.isStunned()
                 && player.getProjectileCooldown() <= 0) {
             double px = player.getFacing() > 0
                     ? player.getX() + player.getWidth() / 2
@@ -330,6 +311,8 @@ public class PlatformerState {
                     0));
             player.setProjectileCooldown(
                     PhysicsConfig.PLATFORMER_PROJECTILE_COOLDOWN);
+            particles.muzzle(px, py, player.getFacing());
+            feel.addTrauma(0.03);
         }
 
         Iterator<PlatformerProjectile> it = projectiles.iterator();
@@ -348,6 +331,8 @@ public class PlatformerState {
                         enemy.getWidth(), enemy.getHeight())) {
                     enemy.takeDamage(10);
                     countEnemyDefeat(enemy);
+                    particles.sparks(projectile.getX(), projectile.getY(),
+                            -player.getFacing(), -0.3, 0.7, 4, ParticleSystem.PAL_YELLOW);
                     hitEnemy = true;
                     break;
                 }
@@ -372,11 +357,11 @@ public class PlatformerState {
         }
 
         for (PlatformerEnemy enemy : nearbyEnemies) {
-            enemy.updateScheduled(dt, player, tiles, this::shootEnemyLaser,
+            enemy.updateScheduled(dt, player, localTiles, this::shootEnemyLaser,
                     nearbyEnemies);
             if (!enemy.isAlive()) continue;
 
-            if (rectanglesOverlap(
+            if (!player.isDead() && rectanglesOverlap(
                     player.getX(), player.getY(),
                     player.getWidth(), player.getHeight(),
                     enemy.getX(), enemy.getY(),
@@ -388,9 +373,11 @@ public class PlatformerState {
                     enemy.takeDamage(enemy.getHealth());
                     countEnemyDefeat(enemy);
                     player.setVy(-PhysicsConfig.PLATFORMER_JUMP_SPEED * 0.55);
+                    squash.punch(0.85, 1.2);
+                    feel.addTrauma(0.15);
                 } else {
-                    player.TakeDamage(
-                            PhysicsConfig.PLATFORMER_ENEMY_DAMAGE);
+                    hurtPlayer(PhysicsConfig.PLATFORMER_ENEMY_DAMAGE,
+                            enemy.getX() + enemy.getWidth() / 2);
                 }
             }
         }
@@ -406,7 +393,7 @@ public class PlatformerState {
             }
 
             boolean hitWall = false;
-            for (PlatformerTile tile : tiles) {
+            for (PlatformerTile tile : localTiles) {
                 if (laserHitsRect(laser,
                         tile.x(), tile.y(), tile.width(), tile.height())) {
                     hitWall = true;
@@ -421,14 +408,142 @@ public class PlatformerState {
             if (laserHitsRect(laser,
                     player.getX(), player.getY(),
                     player.getWidth(), player.getHeight())) {
-                player.TakeDamage(laser.getDamage());
+                hurtPlayer(laser.getDamage(), laser.getX());
                 laserPool.release(laser);
             }
         }
 
         camera.follow(player, getLevelWidth(), dt);
+        refreshLocalTiles();
         refreshNearbyEnemies();
-        if (overlapsPortal()) completeLevel();
+        if (!player.isDead() && overlapsPortal()) completeLevel();
+    }
+
+    private double feetX() { return player.getX() + player.getWidth() / 2; }
+    private double feetY() { return player.getY() + player.getHeight(); }
+
+    private void hurtPlayer(int amount, double sourceX) {
+        if (developerNoDamage) return;
+        if (!player.takeDamage(amount)) return;
+        double centerX = feetX();
+        double centerY = player.getY() + player.getHeight() * 0.4;
+        feel.flashDamage();
+        if (player.isDead()) {
+            deathTimer = PhysicsConfig.PLATFORMER_DEATH_SECONDS;
+            particles.deathBurst(centerX, centerY);
+            feel.addTrauma(0.9);
+            feel.hitStop(0.12);
+            return;
+        }
+        player.applyKnockback(sourceX);
+        feel.addTrauma(0.55);
+        feel.hitStop(0.07);
+        particles.sparks(centerX, centerY, centerX < sourceX ? -1 : 1,
+                -0.3, 1, 8, ParticleSystem.PAL_RED);
+        squash.punch(1.25, 0.8);
+    }
+
+    private void updateDeath(double dt) {
+        deathTimer -= dt;
+        if (deathTimer > 0) return;
+        double[] position = checkpoints == null
+                ? new double[]{START_PLAYER_X, START_PLAYER_Y}
+                : checkpoints.respawnPosition();
+        player.reviveAt(position[0], position[1],
+                PhysicsConfig.PLATFORMER_RESPAWN_INVINCIBILITY);
+        controller.reset(input.jumpHeld(), input.platformerDashHeld());
+        camera.snapTo(player, getLevelWidth());
+        lastSafeX = position[0];
+        lastSafeY = position[1];
+        safeTimer = 0;
+        deathTimer = 0;
+        refreshLocalTiles();
+        squash.reset();
+        particles.checkpoint(feetX(), feetY());
+    }
+
+    private void onCheckpoint() {
+        feel.showCheckpoint();
+        particles.checkpoint(feetX(), feetY());
+        player.heal(25);
+    }
+
+    private void onPitFall() {
+        if (player.isDead()) return;
+        if (!developerNoDamage) {
+            player.takeNonLethalDamage(PhysicsConfig.PLATFORMER_PIT_DAMAGE);
+        }
+        player.teleport(lastSafeX, lastSafeY);
+        controller.reset(input.jumpHeld(), input.platformerDashHeld());
+        camera.snapTo(player, getLevelWidth());
+        refreshLocalTiles();
+        feel.addTrauma(0.4);
+        feel.flashDamage();
+        feel.hitStop(0.05);
+    }
+
+    private void trackSafeGround(double dt) {
+        if (!player.isGrounded() || player.isDead() || player.isStunned()) {
+            safeTimer = 0;
+            return;
+        }
+        safeTimer += dt;
+        if (safeTimer < 0.3) return;
+        double groundY = feetY();
+        if (hasGroundUnder(player.getX() - 36, groundY)
+                && hasGroundUnder(player.getX() + player.getWidth() + 36, groundY)) {
+            lastSafeX = player.getX();
+            lastSafeY = player.getY();
+        }
+    }
+
+    private boolean hasGroundUnder(double x, double feetY) {
+        for (PlatformerTile tile : localTiles) {
+            if (tile.kind() == PlatformerTile.Kind.GROUND
+                    && x >= tile.x() && x <= tile.x() + tile.width()
+                    && Math.abs(tile.y() - feetY) < 20) return true;
+        }
+        return false;
+    }
+
+    private void refreshLocalTiles() {
+        if (tileWindow == null) return;
+        double margin = PhysicsConfig.PLATFORMER_WINDOW_MARGIN;
+        double left = Math.min(camera.getX(), player.getX()) - margin;
+        double right = Math.max(camera.getX() + camera.getViewportWidth(),
+                player.getX() + player.getWidth()) + margin;
+        tileWindow.query(left, right, localTiles);
+    }
+
+    private void resetJuice() {
+        controller.reset(input.jumpHeld(), input.platformerDashHeld());
+        feel.reset();
+        particles.clear();
+        ghosts.clear();
+        squash.reset();
+        deathTimer = 0;
+        lastSafeX = START_PLAYER_X;
+        lastSafeY = START_PLAYER_Y;
+        safeTimer = 0;
+        ghostTimer = 0;
+        refreshLocalTiles();
+    }
+
+    private void updateVisuals(double dt, double simDt) {
+        squash.update(simDt);
+        particles.update(simDt);
+        ghosts.update(simDt);
+        if (player.isDashing()) {
+            ghostTimer -= simDt;
+            if (ghostTimer <= 0) {
+                ghosts.record(player.getX(), player.getY(), player.getFacing());
+                ghostTimer = 0.03;
+            }
+        }
+        double speedFraction = Math.min(1,
+                Math.abs(player.getVx()) / PhysicsConfig.PLATFORMER_MAX_SPEED);
+        double lookY = player.isCrouching() ? 50 : player.isJetpacking() ? -25 : 0;
+        feel.setLookTarget(player.getFacing() * 90 * speedFraction, lookY);
     }
 
     private void refreshNearbyEnemies() {
@@ -457,25 +572,35 @@ public class PlatformerState {
                 enemy.getX() + enemy.getWidth() / 2,
                 enemy.getY() + enemy.getHeight() / 2,
                 enemy.isBoss() ? 50 : 10));
+        particles.explosion(enemy.getX() + enemy.getWidth() / 2,
+                enemy.getY() + enemy.getHeight() / 2, 1);
+        feel.addTrauma(0.28);
+        feel.hitStop(0.045);
         if (enemiesDefeated == nightfallThreshold()) nightfallElapsed = 0;
         if (!groundClearReported && enemyTargetCount > 0
                 && enemiesDefeated >= enemyTargetCount) {
-            groundClearReported = true;
-            int level = levels.getPlanetLevel(planet.getName());
-            events.publishEvent(new StoryEvents.GroundCleared(level));
-            syncRelaySpawn(level);
+            reportGroundCleared();
         }
     }
 
+    private void reportGroundCleared() {
+        if (groundClearReported || planet == null) return;
+        groundClearReported = true;
+        int level = levels.getPlanetLevel(planet.getName());
+        events.publishEvent(new GameEvents.GroundCleared(level));
+        syncRelaySpawn(level);
+    }
+
     private void syncRelaySpawn(int level) {
-        if (relay == null && levelFlow.isRelaySpawned(level)
+        if (relay == null && levelFlow.hasActiveRelay(level)
                 && generatedLevel != null) {
             relay = new PlatformerRelay(generatedLevel.exitPortal());
         }
     }
 
     private void updateSafeHealthRegeneration(double dt) {
-        if (player.getHealth() >= player.getMaxHealth() || hasEnemyWithinSafeRange()) {
+        if (player.isDead() || player.getHealth() >= player.getMaxHealth()
+                || hasEnemyWithinSafeRange()) {
             healthRegenAccumulator = 0;
             return;
         }
@@ -511,6 +636,7 @@ public class PlatformerState {
             double radius = Math.max(player.getWidth(), player.getHeight()) / 2 + 12;
             if (dx * dx + dy * dy <= radius * radius
                     && player.heal(pickup.getAmount()) > 0) {
+                particles.healBurst(pickup.getX(), pickup.getY());
                 iterator.remove();
             } else if (pickup.isExpired()) {
                 iterator.remove();
@@ -530,17 +656,10 @@ public class PlatformerState {
     private static final double NIGHTFALL_DURATION = 12;
 
     private boolean relayUnlocked() {
-        return relay != null && levelFlow.isRelaySpawned(
+        return relay != null && levelFlow.hasActiveRelay(
                 planet == null ? 0 : levels.getPlanetLevel(planet.getName()));
     }
 
-    private void spawnTestLaser() {
-        double originX = camera.getX() + 20;
-        double targetX = player.getX() + player.getWidth() / 2;
-        double targetY = player.getY() + player.getHeight() / 2;
-        laserPool.acquire(originX, targetY - 120,
-                targetX, targetY);
-    }
 
     private void shootEnemyLaser(PlatformerEnemy enemy) {
         laserPool.acquire(
@@ -606,62 +725,6 @@ public class PlatformerState {
         return dx * dx + dy * dy <= radius * radius;
     }
 
-    private void movePlayerAxisX(double dt) {
-        player.moveX(player.getVx() * dt);
-        for (PlatformerTile tile : tiles) {
-            if (!overlaps(player, tile)) continue;
-            if (player.getVx() > 0) {
-                player.setX(tile.x() - player.getWidth());
-            } else if (player.getVx() < 0) {
-                player.setX(tile.x() + tile.width());
-            }
-            player.setVx(0);
-        }
-        player.setX(Math.max(0, Math.min(
-                getLevelWidth() - player.getWidth(), player.getX())));
-    }
-
-    private void movePlayerAxisY(double dt) {
-        player.moveY(player.getVy() * dt);
-        for (PlatformerTile tile : tiles) {
-            if (!overlaps(player, tile)) continue;
-            if (player.getVy() > 0) {
-                player.setY(tile.y() - player.getHeight());
-                player.setVy(0);
-                player.setGrounded(true);
-                player.setJumping(false);
-            } else if (player.getVy() < 0) {
-                player.setY(tile.y() + tile.height());
-                player.setVy(0);
-                player.setJumping(false);
-            }
-        }
-        if (player.getY() > getLevelHeight()
-                + PhysicsConfig.PLATFORMER_PIT_RESET_MARGIN) {
-            player.respawnAtStart();
-        }
-    }
-
-    private boolean overlaps(PlatformerPlayer player, PlatformerTile tile) {
-        return player.getX() < tile.x() + tile.width()
-                && player.getX() + player.getWidth() > tile.x()
-                && player.getY() < tile.y() + tile.height()
-                && player.getY() + player.getHeight() > tile.y();
-    }
-
-    private boolean hasHeadroom() {
-        double standingHeight = PhysicsConfig.PLATFORMER_PLAYER_HEIGHT;
-        double standingTop = player.getY()
-                - (standingHeight - player.getHeight());
-        for (PlatformerTile tile : tiles) {
-            boolean overlapsHead = player.getX() < tile.x() + tile.width()
-                    && player.getX() + player.getWidth() > tile.x()
-                    && standingTop < tile.y() + tile.height()
-                    && standingTop + standingHeight > tile.y();
-            if (overlapsHead) return false;
-        }
-        return true;
-    }
 
     private boolean overlapsPortal() {
         var portal = generatedLevel.exitPortal();
@@ -690,13 +753,8 @@ public class PlatformerState {
 
     public int getEnemiesDefeated() { return enemiesDefeated; }
     public int getEnemyTargetCount() { return enemyTargetCount; }
-    public int getEnemiesRemaining() {
-        return Math.max(0, enemyTargetCount - enemiesDefeated);
-    }
     public PlatformerRelay getRelay() { return relay; }
-    public List<PlatformerHealthPickup> getHealthPickups() {
-        return List.copyOf(healthPickups);
-    }
+    public List<PlatformerHealthPickup> getHealthPickups() { return healthPickupsView; }
     public boolean isRelayUnlocked() { return relayUnlocked(); }
 
     public Double getNightFactorOverride() {
@@ -711,27 +769,15 @@ public class PlatformerState {
         };
     }
 
-    public void returnToSpace() {
-        Ship ship = shipService.getShip();
-        if (returnPoint != null) returnPoint.restore(ship);
-        stateManager.enterSpace();
-        planet = null;
-    }
-
     public String getPlanetName() {
         return planet == null ? "" : planet.getName();
     }
 
     public PlatformerPlayer getPlayer() { return player; }
     public PlatformerCamera getCamera() { return camera; }
-    public List<PlatformerProjectile> getProjectiles() {
-        return List.copyOf(projectiles);
-    }
+    public List<PlatformerProjectile> getProjectiles() { return projectilesView; }
     public List<PlatformerLaser> getLasers() {
         return laserPool.getActive();
-    }
-    public List<PlatformerEnemy> getEnemies() {
-        return List.copyOf(enemies);
     }
     public List<PlatformerEnemy> getNearbyEnemies() {
         return nearbyEnemiesView;
@@ -761,9 +807,13 @@ public class PlatformerState {
     public double getPortalHeight() {
         return generatedLevel == null ? 104 : generatedLevel.exitPortal().height();
     }
-    public List<PlatformerTile> getTiles() {
-        return List.copyOf(tiles);
-    }
+    public List<PlatformerTile> getTiles() { return tilesView; }
+    public GameFeel getFeel() { return feel; }
+    public ParticleSystem getParticles() { return particles; }
+    public SquashSpring getSquash() { return squash; }
+    public GhostTrail getGhosts() { return ghosts; }
+    public int getCheckpointIndex() { return checkpoints == null ? -1 : checkpoints.activeIndex(); }
+    public int getCheckpointCount() { return checkpoints == null ? 0 : checkpoints.count(); }
     public List<PlatformerDecoration> getDecorations() {
         return generatedLevel == null
                 ? List.of()

@@ -2,8 +2,7 @@ package project.aoop.space_sandbox.service;
 
 import org.springframework.stereotype.Service;
 import project.aoop.space_sandbox.config.PhysicsConfig;
-
-import java.util.*;
+import org.springframework.beans.factory.annotation.Autowired;
 
 @Service
 public class LevelService {
@@ -11,15 +10,25 @@ public class LevelService {
     public static final int MAX_LEVEL   = 8;   // level 8 = boss battle at Earth
     public static final int LASER_LEVEL = 4;   // Jupiter Warden reward
     private int level = 1;
-    private boolean laserUnlocked;
-    private final Set<String> visitedPlanets = new HashSet<>();
+    private int highestUnlockedLevel = 1;
+    private boolean jupiterRouteUnlocked;
+    private final PlayerProfile profile;
+
+    @Autowired
+    public LevelService(PlayerProfile profile) {
+        this.profile = profile;
+    }
+
+    public LevelService() {
+        this(new PlayerProfile());
+    }
 
     // Campaign order: Venus > Mercury > Mars > Jupiter > Saturn > Uranus > Neptune > Earth
     // Safe planets: Mercury and Earth before the final boss
     // Enemy planets: Venus, Mars, Jupiter, Saturn, Uranus, Neptune, and final Earth
     public int getPlanetLevel(String name) {
         return switch (name) {
-            case "Earth"   -> level >= MAX_LEVEL ? MAX_LEVEL : 0;
+            case "Earth"   -> MAX_LEVEL;
             case "Moon"    -> 0;
             case "Venus"   -> 1;
             case "Mercury" -> 2;
@@ -45,33 +54,29 @@ public class LevelService {
 
     // ── Planet access ─────────────────────────────────────────────────────
     public boolean isGravityActive(String name) { return getPlanetLevel(name) == level; }
-    public boolean isAccessible(String name)    { return getPlanetLevel(name) <= level; }
+    public boolean isAccessible(String name)    { return getPlanetLevel(name) <= highestUnlockedLevel; }
     public boolean isMastered(String name)      { return getPlanetLevel(name) < level;  }
-    public boolean isLocked(String name)        { return getPlanetLevel(name) > level;  }
+    public boolean isLocked(String name)        { return !isAccessible(name); }
+    public boolean canLandOnPlanet(String name, boolean hasEnemiesAtPlanet) {
+        return isAccessible(name) && !hasEnemiesAtPlanet;
+    }
 
-    // ── Level-based ship stats ─────────────────────────────────────────────
-    public double getSpeedLimit()        { return PhysicsConfig.SPEED_LIMITS[level];    }
-    public double getBoostSpeedLimit()   { return getSpeedLimit() * PhysicsConfig.BOOST_FACTOR; }
-    public double getThrustPower()       { return PhysicsConfig.THRUST_POWERS[level];   }
-    public double getBrakePower()        { return getSpeedLimit() / PhysicsConfig.BRAKE_STOP_TIMES[level]; }
-    public double getFireRateCooldown()  { return PhysicsConfig.FIRE_RATES[level];      }
-    public double getLaserChargeTime()   { return PhysicsConfig.CHARGE_TIMES[level];    }
-    public int    getMagazineSize()      { return PhysicsConfig.MAGAZINE_SIZES[level];  }
-    public double getReloadTime()        { return PhysicsConfig.RELOAD_TIMES[level];    }
+    // Ship-stat compatibility accessors are fixed to rank zero; level only gates purchases.
+    public double getSpeedLimit() { return getSpeedLimitForRank(0); }
+    public double getDamageMultiplier() { return 1.0; }
 
-    public double getDamageMultiplier()  { return 1.0 + 0.35 * (level - 1); }
-    public double getArmorMultiplier()   { return 1.0 / (1.0 + 0.12 * (level - 1)); }
+    public double getSpeedLimitForRank(int rank) { return PhysicsConfig.SPEED_LIMITS[index(rank, PhysicsConfig.SPEED_LIMITS.length)]; }
+    /** Campaign-scaled speed reference for hostile projectile/asteroid tuning only. */
+    public double getEnemySpeedReference() {
+        return PhysicsConfig.SPEED_LIMITS[index(level - 1, PhysicsConfig.SPEED_LIMITS.length)];
+    }
+    public double getThrustPowerForRank(int rank) { return PhysicsConfig.THRUST_POWERS[index(rank, PhysicsConfig.THRUST_POWERS.length)]; }
+    public double getBrakeStopTimeForRank(int rank) { return PhysicsConfig.BRAKE_STOP_TIMES[index(rank, PhysicsConfig.BRAKE_STOP_TIMES.length)]; }
+    public double getFireRateForRank(int rank) { return PhysicsConfig.FIRE_RATES[index(rank, PhysicsConfig.FIRE_RATES.length)]; }
+    public double getLaserChargeTimeForRank(int rank) { return PhysicsConfig.CHARGE_TIMES[index(rank, PhysicsConfig.CHARGE_TIMES.length)]; }
 
-    public List<String> getAccessiblePlanets() {
-        List<String> list = new ArrayList<>(Arrays.asList("Earth", "Moon"));
-        if (level >= 1) list.add("Venus");
-        if (level >= 2) list.add("Mercury");
-        if (level >= 3) list.add("Mars");
-        if (level >= 4) list.add("Jupiter");
-        if (level >= 5) list.add("Saturn");
-        if (level >= 6) list.add("Uranus");
-        if (level >= 7) list.add("Neptune");
-        return list;
+    private static int index(int rank, int length) {
+        return Math.max(0, Math.min(rank, length - 1));
     }
 
     public String getTargetPlanet() {
@@ -87,12 +92,6 @@ public class LevelService {
         };
     }
 
-    public void visitPlanet(String name) {
-        if (visitedPlanets.contains(name)) return;
-        visitedPlanets.add(name);
-        System.out.println("✓ Visited: " + name);
-    }
-
     private String describe() {
         String target = getTargetPlanet();
         if (level >= MAX_LEVEL) return "BOSS BATTLE";
@@ -101,8 +100,8 @@ public class LevelService {
 
     public void levelUp() {
         if (level < 8) {
-            if (level >= LASER_LEVEL) laserUnlocked = true;
             level++;
+            highestUnlockedLevel = Math.max(highestUnlockedLevel, level);
             System.out.println("★ LEVEL " + level
                     + " — target: " + getTargetPlanet()
                     + " | speed: " + getSpeedLimit() + " u/s"
@@ -119,22 +118,24 @@ public class LevelService {
         }
     }
 
-    public void unlockLaser() {
-        if (level >= LASER_LEVEL) laserUnlocked = true;
+    public void unlockJupiterRoute() {
+        jupiterRouteUnlocked = true;
     }
 
+    public boolean hasJupiterRouteUnlocked() { return jupiterRouteUnlocked; }
+
     public void setLaserUnlocked(boolean unlocked) {
-        laserUnlocked = unlocked && level >= LASER_LEVEL;
+        profile.setLaserUnlocked(unlocked);
     }
 
     public void resetProgression() {
         level = 1;
-        laserUnlocked = false;
-        visitedPlanets.clear();
+        highestUnlockedLevel = 1;
+        jupiterRouteUnlocked = false;
+        profile.setLaserUnlocked(false);
     }
 
     // The Warden's laser is earned by defeating the Jupiter boss; its emitter appears at level 5.
-    public boolean hasLaser()        { return laserUnlocked; }
+    public boolean hasLaser()        { return profile.isLaserUnlocked(); }
     public int     getLevel()        { return level; }
-    public Set<String> getVisited()  { return visitedPlanets; }
 }

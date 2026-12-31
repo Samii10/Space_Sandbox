@@ -13,8 +13,16 @@ public class EnemyShip {
     public static final double MUZZLE_Y       = -11.0;
     public static final double BEAM_DURATION  = 1.2;    // seconds a beam stays on
     public static final double BEAM_SPREAD    = 0.38;   // rad between the beams of a triple laser
+    public static final double EXPOSED_DAMAGE_MULT = 1.5;
+    public static final double SPIRAL_WINDUP       = 0.8;
+    public static final double LUNGE_WINDUP  = 0.75;
+    public static final double LUNGE_DASH    = 0.55;
+    public static final double LUNGE_RECOVER = 1.4;
+    public static final double LUNGE_SPEED   = 52.0;
+    public static final double LUNGE_LENGTH  = LUNGE_SPEED * LUNGE_DASH;
 
     public enum LaserState { IDLE, CHARGING, FIRING }
+    public enum Lunge { NONE, WINDUP, DASH, RECOVER }
 
     /** Angle of beam i (of n) relative to the ship's heading. */
     public static double beamOffset(int i, int n) {
@@ -30,7 +38,11 @@ public class EnemyShip {
     private boolean shieldsEnabled;
 
     private double x, y, vx, vy, angle;
-    private final int strafeDir;          // +1 / -1: which way it circles the player
+    private int    strafeDir;               // no longer final: the orbit direction flips now and then
+    private double strafeTimer = 3.0;
+    private int    burstLeft;               // boss machine gun: shots left in the current burst
+    private double exposedTimer;            // boss is venting: no shield, takes extra damage
+    private double spiralWindup;            // telegraph before the spiral starts
     private double rangeBias;             // spreads ships out so they don't stack
     private double slot;                  // angle of this ship's slot when surrounding the player
 
@@ -38,7 +50,6 @@ public class EnemyShip {
     private double homeAngle, homeRadius, patrolRate;
 
     private double  fireCooldown    = 1.0;
-    private double  specialCooldown = 6.0;
     private double  hitFlash        = 0;
     private double  muzzleFlash     = 0;
     private boolean thrusting       = false;
@@ -71,6 +82,11 @@ public class EnemyShip {
     private double rocketCooldown;
     private double rocketTargetX, rocketTargetY;
 
+    private EnemyRole role = EnemyRole.GUNNER;
+    private Lunge lunge = Lunge.NONE;
+    private double lungeTimer, lungeAngle, lungeCooldown = 1.5;
+    private boolean suicide;
+
     public EnemyShip(EnemyKind kind, double x, double y, double angle, int strafeDir) {
         this.kind = kind;
         this.maxHealth = kind.health;
@@ -90,13 +106,15 @@ public class EnemyShip {
 
     public void tick(double dt) {
         if (fireCooldown > 0)    fireCooldown    -= dt;
-        if (specialCooldown > 0) specialCooldown -= dt;
         if (aimRefresh > 0)      aimRefresh      -= dt;
         if (spiralCooldown > 0 && spiralTime <= 0) spiralCooldown -= dt;
         if (rocketCooldown > 0) rocketCooldown = Math.max(0, rocketCooldown - dt);
         if (laserState == LaserState.IDLE && laserCooldown > 0) laserCooldown -= dt;
         if (hitFlash > 0)        hitFlash    = Math.max(0, hitFlash - dt * 5.0);
         if (muzzleFlash > 0)     muzzleFlash = Math.max(0, muzzleFlash - dt * 8.0);
+        strafeTimer -= dt;
+        if (exposedTimer > 0) exposedTimer = Math.max(0, exposedTimer - dt);
+        if (lungeCooldown > 0) lungeCooldown -= dt;
     }
 
     public void move(double dt) { x += vx * dt; y += vy * dt; }
@@ -109,6 +127,10 @@ public class EnemyShip {
     }
 
     public void damageFrom(double amount, double sourceX, double sourceY) {
+        if (exposedTimer > 0) {
+            damage(amount * EXPOSED_DAMAGE_MULT);
+            return;
+        }
         if (!shieldsEnabled || amount <= 0) {
             damage(amount);
             return;
@@ -200,11 +222,16 @@ public class EnemyShip {
 
     // ── spiral barrage helpers ───────────────────────────────────────────
 
-    public void startSpiral(double seconds) { spiralTime = seconds; spiralAccum = 0; }
+    public void startSpiral(double seconds) {
+        spiralTime = seconds;
+        spiralAccum = 0;
+        spiralWindup = SPIRAL_WINDUP;
+    }
     public boolean isSpiraling()            { return spiralTime > 0; }
 
-    /** Advances the barrage; returns how many bolts-steps are due this frame. */
+    /** Advances the barrage; returns how many bolt rows are due this frame. */
     public int spiralTick(double dt, double step) {
+        if (spiralWindup > 0) { spiralWindup -= dt; return 0; }
         spiralTime -= dt;
         spiralAccum += dt;
         int n = 0;
@@ -235,7 +262,6 @@ public class EnemyShip {
     public double getMaxHealth()        { return maxHealth; }
     public double getHealthFraction()   { return health / maxHealth; }
     public boolean areShieldsEnabled()  { return shieldsEnabled; }
-    public double getShieldMax()        { return shieldMax; }
     public double getShieldHealth(int sector) { return shieldHealth[sector]; }
     public double getShieldFraction(int sector) {
         return shieldMax <= 0 ? 0 : shieldHealth[sector] / shieldMax;
@@ -260,7 +286,6 @@ public class EnemyShip {
     public double  getHomeAngle()       { return homeAngle; }
     public double  getHomeRadius()      { return homeRadius; }
     public double  getFireCooldown()    { return fireCooldown; }
-    public double  getSpecialCooldown() { return specialCooldown; }
     public double  getHitFlash()        { return hitFlash; }
     public double  getMuzzleFlash()     { return muzzleFlash; }
     public boolean isThrusting()        { return thrusting; }
@@ -272,10 +297,28 @@ public class EnemyShip {
     public double  getChargeTime()      { return chargeTime; }
     public int     getBeamCount()       { return beamCount; }
     public double  getBeamLength(int i) { return beamLengths[i]; }
-    public double  getBeamLength()      { return beamLengths[0]; }
     public int     getLastPhase()       { return lastPhase; }
     public double  getSpiralCooldown()  { return spiralCooldown; }
-    public double  getSpiralAngle()     { return spiralAngle; }
+    public boolean strafeDue()               { return strafeTimer <= 0; }
+    public void    flipStrafe(double nextIn) { strafeDir = -strafeDir; strafeTimer = nextIn; }
+    public int     getBurstLeft()            { return burstLeft; }
+    public void    setBurstLeft(int n)       { burstLeft = n; }
+    public EnemyRole getRole() { return role; }
+    public void setRole(EnemyRole role) { this.role = role; }
+    public Lunge getLunge() { return lunge; }
+    public void setLunge(Lunge lunge, double timer) { this.lunge = lunge; lungeTimer = timer; }
+    public double getLungeTimer() { return lungeTimer; }
+    public void addLungeTimer(double amount) { lungeTimer += amount; }
+    public double getLungeAngle() { return lungeAngle; }
+    public void setLungeAngle(double angle) { lungeAngle = angle; }
+    public double getLungeCooldown() { return lungeCooldown; }
+    public void setLungeCooldown(double cooldown) { lungeCooldown = cooldown; }
+    public void resetLunge() { lunge = Lunge.NONE; lungeTimer = 0; }
+    public boolean isSuicide() { return suicide; }
+    public void markSuicide() { suicide = true; }
+    public void    expose(double seconds)    { exposedTimer = Math.max(exposedTimer, seconds); }
+    public boolean isExposed()               { return exposedTimer > 0; }
+    public double  getSpiralWindup()         { return spiralWindup; }
 
     public void setX(double x)                  { this.x = x; }
     public void setY(double y)                  { this.y = y; }
@@ -288,7 +331,6 @@ public class EnemyShip {
     public void setLaserCooldown(double c)      { this.laserCooldown = c; }
     public void setBeamLength(int i, double l)  { this.beamLengths[i] = l; }
     public void setFireCooldown(double c)       { this.fireCooldown = c; }
-    public void setSpecialCooldown(double c)    { this.specialCooldown = c; }
     public void setSpiralCooldown(double c)     { this.spiralCooldown = c; }
     public void setLastPhase(int p)             { this.lastPhase = p; }
     public void setRangeBias(double b)          { this.rangeBias = b; }

@@ -1,6 +1,7 @@
 package project.aoop.space_sandbox.service;
 
 import org.springframework.stereotype.Component;
+import project.aoop.space_sandbox.config.PhysicsConfig;
 import project.aoop.space_sandbox.config.UpgradeConfig;
 
 /** Cached final player-ship stats, recalculated only when an upgrade is purchased or reset. */
@@ -11,10 +12,7 @@ public class ShipStats {
     private final LevelService levels;
 
     private double topSpeed;
-    private double boostDuration;
     private double boostSpeedMultiplier;
-    private double fuelCapacity;
-    private double fuelEfficiency;
     private double brakePower;
     private double coastDownTime;
     private int maxHull;
@@ -35,9 +33,6 @@ public class ShipStats {
 
     public void recalculate() {
         int thrusters = profile.getRank(UpgradeConfig.NodeId.THRUSTERS);
-        int afterburner = profile.getRank(UpgradeConfig.NodeId.AFTERBURNER);
-        int fuelTank = profile.getRank(UpgradeConfig.NodeId.FUEL_CAPACITY);
-        int efficiency = profile.getRank(UpgradeConfig.NodeId.FUEL_EFFICIENCY);
         int dampers = profile.getRank(UpgradeConfig.NodeId.DAMPERS);
         int hull = profile.getRank(UpgradeConfig.NodeId.HULL_PLATING);
         int armor = profile.getRank(UpgradeConfig.NodeId.ARMOR_LAYER);
@@ -49,10 +44,7 @@ public class ShipStats {
         int capacitor = profile.getRank(UpgradeConfig.NodeId.LASER_CAPACITOR);
 
         topSpeed = levels.getSpeedLimitForRank(thrusters);
-        boostDuration = value(UpgradeConfig.NodeId.AFTERBURNER, afterburner, 0);
-        boostSpeedMultiplier = value(UpgradeConfig.NodeId.AFTERBURNER, afterburner, 1);
-        fuelCapacity = value(UpgradeConfig.NodeId.FUEL_CAPACITY, fuelTank, 0);
-        fuelEfficiency = value(UpgradeConfig.NodeId.FUEL_EFFICIENCY, efficiency, 0);
+        boostSpeedMultiplier = PhysicsConfig.BOOST_FACTOR;
         double stopTime = value(UpgradeConfig.NodeId.DAMPERS, dampers, 0);
         brakePower = topSpeed / stopTime;
         coastDownTime = value(UpgradeConfig.NodeId.DAMPERS, dampers, 1);
@@ -74,9 +66,9 @@ public class ShipStats {
     public double previewValue(UpgradeConfig.NodeId id, int rank) {
         return switch (UpgradeConfig.definition(id).effect()) {
             case TOP_SPEED -> levels.getSpeedLimitForRank(rank);
-            case AFTERBURNER -> value(id, rank, 0);
-            case FUEL_CAPACITY -> value(id, rank, 0);
-            case FUEL_EFFICIENCY -> (1.0 - value(id, rank, 0)) * 100.0;
+            case AFTERBURNER -> (1.0 - value(id, rank, 0)) * 100.0;
+            case REACTOR_COOLING -> value(id, rank, 0);
+            case FUEL_CAPACITY, FUEL_EFFICIENCY -> 0;
             case DAMPERS -> value(id, rank, 1);
             case HULL -> value(id, rank, 0);
             case ARMOR -> (1.0 - value(id, rank, 0)) * 100.0;
@@ -92,9 +84,10 @@ public class ShipStats {
     public String previewUnit(UpgradeConfig.NodeId id) {
         return switch (UpgradeConfig.definition(id).effect()) {
             case TOP_SPEED -> "u/s";
-            case AFTERBURNER, DAMPERS, LASER_CAPACITOR -> "s";
-            case FUEL_CAPACITY -> "units";
-            case FUEL_EFFICIENCY -> "% less";
+            case AFTERBURNER -> "% less drain";
+            case REACTOR_COOLING -> "fuel capacity";
+            case DAMPERS, LASER_CAPACITOR -> "s";
+            case FUEL_CAPACITY, FUEL_EFFICIENCY -> "legacy";
             case HULL, SHIELD, PLASMA_DAMAGE -> "points";
             case ARMOR -> "% reduction";
             case HULL_REGEN -> "hull/s";
@@ -104,10 +97,9 @@ public class ShipStats {
     }
 
     public double getTopSpeed() { return topSpeed; }
-    public double getBoostDuration() { return boostDuration; }
     public double getBoostSpeedMultiplier() { return boostSpeedMultiplier; }
-    public double getFuelCapacity() { return fuelCapacity; }
-    public double getFuelEfficiency() { return fuelEfficiency; }
+    public int getAfterburnerRank() { return profile.getRank(UpgradeConfig.NodeId.AFTERBURNER); }
+    public int getReactorCoolingRank() { return profile.getRank(UpgradeConfig.NodeId.REACTOR_COOLING); }
     public double getBrakePower() { return brakePower; }
     public double getCoastDownTime() { return coastDownTime; }
     public int getMaxHull() { return maxHull; }
@@ -121,21 +113,4 @@ public class ShipStats {
     public double getLaserDamageMultiplier() { return laserDamageMultiplier; }
     public double getLaserChargeTime() { return laserChargeTime; }
 
-    public double getStatValue(UpgradeConfig.NodeId id) {
-        return switch (UpgradeConfig.definition(id).effect()) {
-            case TOP_SPEED -> topSpeed;
-            case AFTERBURNER -> boostDuration;
-            case FUEL_CAPACITY -> fuelCapacity;
-            case FUEL_EFFICIENCY -> (1.0 - fuelEfficiency) * 100.0;
-            case DAMPERS -> coastDownTime;
-            case HULL -> maxHull;
-            case ARMOR -> getDamageReduction() * 100.0;
-            case SHIELD -> shieldBonus;
-            case HULL_REGEN -> hullRegenRate;
-            case PLASMA_DAMAGE -> plasmaDamage;
-            case FIRE_CONTROL -> fireCooldown;
-            case LASER_DAMAGE -> laserDamageMultiplier;
-            case LASER_CAPACITOR -> laserChargeTime;
-        };
-    }
 }

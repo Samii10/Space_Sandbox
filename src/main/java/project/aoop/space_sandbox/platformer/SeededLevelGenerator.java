@@ -33,7 +33,8 @@ public class SeededLevelGenerator implements LevelGenerator {
         Random random = new Random(biome.levelSeed());
         List<PlatformerTile> tiles = new ArrayList<>();
         List<PlatformerDecoration> decorations = new ArrayList<>();
-        double levelWidth = PhysicsConfig.LEVEL_LENGTH;
+        double levelWidth = PhysicsConfig.platformerLevelLengthForPlanet(
+                biome.name());
         double currentGroundY = 584.0;
 
         double cursor = 0;

@@ -75,6 +75,15 @@ public class GravitySystem {
         }
     }
 
+    public boolean isOrbitAssistEngaged(Ship ship, List<? extends CelestialBody> bodies) {
+        for (CelestialBody body : bodies) {
+            if (body instanceof Star || !levelService.isGravityActive(body.getName())) continue;
+            double distance = Math.hypot(body.getX() - ship.getX(), body.getY() - ship.getY());
+            if (distance <= body.getGravityRadius() && distance >= body.getRadius()) return true;
+        }
+        return false;
+    }
+
     // Locked planets: extremely strong pull — thrust can't escape
     // Ship spirals inward within seconds of entering the zone
     private void applyLockedGravity(Ship ship, double dx, double dy,

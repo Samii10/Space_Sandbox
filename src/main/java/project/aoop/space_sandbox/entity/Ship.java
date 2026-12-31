@@ -11,18 +11,9 @@ public class Ship {
     private double vx         = PhysicsConfig.SHIP_START_VX;
     private double vy         = PhysicsConfig.SHIP_START_VY;
     private double angle      = 0;
-    private double radius     = 0.3;
-    private int    engineTier = 1;
+    private final double radius = 0.3;
     private int    health     = 100;
     private boolean invulnerable;
-
-    public void thrust(double deltaTime, double power) {
-        vx += Math.cos(angle) * power * deltaTime;
-        vy += Math.sin(angle) * power * deltaTime;
-    }
-
-    public void rotateLeft(double deltaTime)  { angle -= PhysicsConfig.SHIP_ROTATE_SPEED * deltaTime; }
-    public void rotateRight(double deltaTime) { angle += PhysicsConfig.SHIP_ROTATE_SPEED * deltaTime; }
 
     public void brake(double deltaTime, double brakePower) {
         double speed = getSpeed();
@@ -39,7 +30,7 @@ public class Ship {
         y += vy * deltaTime;
     }
 
-    public void crash()      { health = 0; }
+    public void crash()      { if (!invulnerable) health = 0; }
     public double getSpeed() { return Math.sqrt(vx * vx + vy * vy); }
 
     public double getX()       { return x; }
@@ -48,7 +39,6 @@ public class Ship {
     public double getVy()      { return vy; }
     public double getAngle()   { return angle; }
     public double getRadius()  { return radius; }
-    public int getEngineTier() { return engineTier; }
     public int getHealth()     { return health; }
     public boolean isInvulnerable() { return invulnerable; }
 
@@ -57,9 +47,11 @@ public class Ship {
     public void setVx(double vx)        { this.vx = vx; }
     public void setVy(double vy)        { this.vy = vy; }
     public void setAngle(double angle)  { this.angle = angle; }
-    public void setHealth(int h)        { this.health = h; }
+    public void setHealth(int h)        {
+        if (invulnerable && h < health) return;
+        this.health = h;
+    }
     public void setInvulnerable(boolean invulnerable) { this.invulnerable = invulnerable; }
-    public void setEngineTier(int tier) { this.engineTier = tier; }
 
     /** Adds speed along the direction the ship is facing. */
     public void thrustBy(double accel, double deltaTime) {

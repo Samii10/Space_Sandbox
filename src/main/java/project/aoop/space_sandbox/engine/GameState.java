@@ -13,7 +13,6 @@ public class GameState {
         SETTINGS,
         PAUSED,
         DESTROYED,
-        LANDING_PROMPT,
         LANDING_ANIMATION,
         TAKEOFF,
         PLATFORMER

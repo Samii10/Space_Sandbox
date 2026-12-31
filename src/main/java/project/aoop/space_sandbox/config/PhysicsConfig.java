@@ -44,9 +44,23 @@ public class PhysicsConfig {
     public static final double PLATFORMER_COYOTE_TIME = 0.10;
     public static final double PLATFORMER_JUMP_BUFFER = 0.10;
     public static final double PLATFORMER_CUT_JUMP_MULTIPLIER = 0.45;
+    public static final double PLATFORMER_APEX_VELOCITY = 90.0;
+    public static final double PLATFORMER_APEX_GRAVITY_MULT = 0.62;
+    public static final double PLATFORMER_CORNER_CORRECTION = 9.0;
+    public static final double PLATFORMER_DASH_SPEED = 560.0;
+    public static final double PLATFORMER_DASH_TIME = 0.17;
+    public static final double PLATFORMER_DASH_COOLDOWN = 0.55;
+    public static final double PLATFORMER_HURT_STUN = 0.16;
+    public static final double PLATFORMER_HURT_KNOCKBACK_X = 240.0;
+    public static final double PLATFORMER_HURT_KNOCKBACK_Y = 200.0;
+    public static final double PLATFORMER_CHECKPOINT_SPACING = 6000.0;
+    public static final int PLATFORMER_PIT_DAMAGE = 12;
+    public static final double PLATFORMER_DEATH_SECONDS = 1.3;
+    public static final double PLATFORMER_RESPAWN_INVINCIBILITY = 1.6;
+    public static final double PLATFORMER_WINDOW_MARGIN = 900.0;
+    public static final int PLATFORMER_ENEMY_SQUAD_SIZE = 4;
     public static final double PLATFORMER_PROJECTILE_COOLDOWN = 0.35;
     public static final double PLATFORMER_PROJECTILE_SPEED = 520.0;
-    public static final double PLATFORMER_PROJECTILE_LIFE = 1.20;
     public static final double PLATFORMER_LASER_SPEED = 700.0;
     public static final double PLATFORMER_LASER_RADIUS = 4.0;
     public static final int PLATFORMER_LASER_DAMAGE = 10;
@@ -137,6 +151,8 @@ public class PhysicsConfig {
     public static final double PLATFORMER_ENEMY_PATROL_HALF_RANGE = 140.0;
     public static final double PLATFORMER_ENEMY_ACTIVE_MARGIN = 320.0;
     public static final double PLATFORMER_ENEMY_ACTIVE_EXIT_MARGIN = 420.0;
+    public static final double HEALTH_REGEN_SAFE_RANGE = 100.0;
+    public static final double PLATFORMER_HEALTH_REGEN_RATE = 1.0;
     // Difficulty table detection ranges are multiples of this many level coordinates.
     public static final double PLATFORMER_ENEMY_DETECTION_RANGE_UNIT_SCALE = 100.0;
     public static final List<PlatformerPlanetDifficulty>
@@ -149,10 +165,6 @@ public class PhysicsConfig {
                     new PlatformerPlanetDifficulty("Venus", 45, 11, 1.2, 10),
                     new PlatformerPlanetDifficulty("Mercury", 50, 13, 1.0, 11),
                     new PlatformerPlanetDifficulty("Earth", 60, 15, 0.8, 12));
-    public static final List<String> PLATFORMER_PLANET_JOURNEY_ORDER =
-            PLATFORMER_PLANET_JOURNEY.stream()
-                    .map(PlatformerPlanetDifficulty::planetName)
-                    .toList();
     public static final Map<String, PlatformerPlanetDifficulty>
             PLATFORMER_PLANET_DIFFICULTY =
                     PLATFORMER_PLANET_JOURNEY.stream().collect(
@@ -170,6 +182,13 @@ public class PhysicsConfig {
         }
         return difficulty;
     }
+
+    public static int platformerEnemyCountForPlanet(String planetName) {
+        return "Mercury".equalsIgnoreCase(planetName)
+                ? 0 : PLATFORMER_ENEMY_COUNT_PER_LEVEL;
+    }
+    public static final double PLATFORMER_JETPACK_THRUST = 200.0;
+    public static final double PLATFORMER_JETPACK_MAX_RISE_SPEED = 620.0;
     public static final double PLATFORMER_GUN_MUZZLE_OFFSET = 36.0;
     public static final double PLATFORMER_MAX_JUMP_HEIGHT =
             (PLATFORMER_JUMP_SPEED * PLATFORMER_JUMP_SPEED)
@@ -185,6 +204,14 @@ public class PhysicsConfig {
     public static final double LEVEL_LENGTH_JUMP_FACTOR = 1.10;
     public static final double LEVEL_LENGTH =
             PLAYER_RUN_SPEED * TARGET_LEVEL_TIME_SECONDS * LEVEL_LENGTH_JUMP_FACTOR;
+    public static double platformerLevelLengthForPlanet(String planetName) {
+        double targetSeconds = switch (planetName) {
+            case "Venus" -> 240.0;
+            case "Mercury" -> 180.0;
+            default -> TARGET_LEVEL_TIME_SECONDS;
+        };
+        return PLAYER_RUN_SPEED * targetSeconds * LEVEL_LENGTH_JUMP_FACTOR;
+    }
     public static final double PLATFORMER_LEVEL_HEIGHT = 720.0;
     public static final double PLATFORMER_PIT_RESET_MARGIN = 200.0;
     public static final double GATE_REARM_DISTANCE = 50.0;
@@ -200,42 +227,11 @@ public class PhysicsConfig {
     public static final int PLATFORMER_PLAYER_MAX_HEALTH = 100;
     public static final double PLATFORMER_PLAYER_INVINCIBILITY_SECONDS = 1.0;
     public static final double PLATFORMER_PLAYER_FLASH_INTERVAL = 0.10;
-    public static final double LANDING_PROMPT_WIDTH = 520.0;
-    public static final double LANDING_PROMPT_HEIGHT = 180.0;
-    public static final double LANDING_PROMPT_BUTTON_WIDTH = 140.0;
-    public static final double LANDING_PROMPT_BUTTON_HEIGHT = 44.0;
-    public static final double LANDING_PROMPT_SIDE_MARGIN = 30.0;
-    public static final double LANDING_PROMPT_BUTTON_BOTTOM_MARGIN = 64.0;
-    public static final double GENERATED_GROUND_Y = 584.0;
-    public static final double GENERATED_GROUND_HEIGHT = 136.0;
-    public static final double GENERATED_SECTION_LENGTH = 850.0;
-    public static final double GENERATED_GAP_MIN = 70.0;
-    public static final double GENERATED_GAP_MAX = 150.0;
-    public static final double GENERATED_PLATFORM_HEIGHT = 24.0;
-    public static final double GENERATED_PLATFORM_STEP = 70.0;
-    public static final double GENERATED_PLATFORM_WIDTH_MIN = 150.0;
-    public static final double GENERATED_PLATFORM_WIDTH_MAX = 260.0;
-    public static final double GENERATED_EXIT_WIDTH = 52.0;
-    public static final double GENERATED_EXIT_HEIGHT = 104.0;
     public static final double PLATFORMER_START_X = 80.0;
     public static final double PLATFORMER_START_Y = 540.0;
-    public static final double LEDGE_MIN_THICKNESS = 48.0;
-    public static final double LEDGE_TOP_STRIP_HEIGHT = 10.0;
-    public static final double ANCHOR_TOLERANCE = 4.0;
-    public static final double TOP_STRIP_HEIGHT = 12.0;
     public static final double TERRAIN_BOTTOM_EXTENSION = 800.0;
-    public static final double FAR_PARALLAX = 0.10;
-    public static final double MID_PARALLAX = 0.30;
-    public static final double NEAR_PARALLAX = 0.55;
     public static final double CACHE_TILE_WIDTH = 512.0;
     public static final double CULL_MARGIN = 128.0;
-    public static final double SOIL_BAND_HEIGHT = 34.0;
-    public static final double STONE_BAND_HEIGHT = 90.0;
-    public static final double BRICK_WIDTH = 32.0;
-    public static final double BRICK_HEIGHT = 18.0;
-    public static final double TUFT_SPACING = 54.0;
-    public static final double TUFT_HEIGHT = 8.0;
-    public static final double HANGING_DETAIL_HEIGHT = 22.0;
 
     // ── Gravity ──────────────────────────────────────────────────────────
     public static final double G                  = 0.1;
@@ -245,12 +241,6 @@ public class PhysicsConfig {
 
     // ── Ship ─────────────────────────────────────────────────────────────
     public static final double SHIP_THRUST        = 5.6;
-    public static final double SHIP_ROTATE_SPEED  = 1.2;
-    public static final double SHIP_BRAKE_FORCE   = 4.3;
-    public static final double SHIP_START_X       = -208.4; // 75 units outside Venus at its start angle
-    public static final double SHIP_START_Y       = 368.4;
-    public static final double SHIP_START_VX      = 0.153;  // drifting toward Venus
-    public static final double SHIP_START_VY      = -0.265;
     // ── Mouse aiming and strafing ────────────────────────────────────────
     public static final double  TURN_RATE              = 8.0;    // rad/s the ship swings toward the mouse (0 = instant)
     public static final double  STRAFE_POWER           = 0.85;   // A / D acceleration compared with W
@@ -262,18 +252,18 @@ public class PhysicsConfig {
     public static final double COAST_TIME        = 6.0;   // seconds to coast from top speed to a stop
 
     // ── Boost and evasive drift ─────────────────────────────────────────
-    public static final double BOOST_FACTOR = 1.5;
-    public static final double BOOST_ACCEL_MULT = 2.5;
-    public static final double BOOST_BLEED_TIME = 2.5;
-    public static final double BOOST_DURATION = 5.0;
-    public static final double BOOST_REFUEL_TIME = 12.0;
-    public static final double EVASIVE_FUEL_COST = 0.10;  // tank fraction spent per dodge
-    public static final double EVASIVE_COOLDOWN = 1.0;    // minimum seconds between dodges
-    public static final double EVASIVE_REFUEL_TIME = 12.0; // seconds to refill from empty
-    public static final double EVASIVE_BURST_DURATION = 0.18; // seconds to show the dodge effect
-    public static final double EVASIVE_DODGE_LOOKAHEAD = 1.25; // seconds ahead to check incoming plasma paths
-    public static final double EVASIVE_DODGE_CLEARANCE = 4.5; // extra world-unit margin around the ship
-    public static final double EVASIVE_LASER_WARNING = 1.5; // dodge lasers this long before their charge completes
+    public static final double BOOST_FACTOR = 1.5; // unupgraded boost top-speed multiplier
+    public static final double BOOST_ACCEL_MULT = 2.5; // acceleration multiplier while boosting
+    public static final double BOOST_BLEED_TIME = 2.5; // seconds to bleed boost-only excess speed
+    public static final double EVASIVE_DODGE_LOOKAHEAD = 1.25; // time window for dodge prediction
+    public static final double EVASIVE_DODGE_CLEARANCE = 4.5; // extra dodge clearance around the ship
+    public static final double EVASIVE_LASER_WARNING = 1.5; // dodge warning window before enemy lasers
+    public static final double SPACE_DASH_DURATION = 0.25;
+    public static final double SPACE_DASH_IMPULSE_FRACTION = 0.60;
+
+    // ── Evasive drift ────────────────────────────────────────────────────
+    public static final double EVASIVE_DRIFT_DURATION = 0.28;
+    public static final double EVASIVE_DRIFT_SPEED = 24.0; // world units per second
 
     // ── Venus opening encounter ──────────────────────────────────────────
     public static final double VENUS_GRUNT_HEALTH_MULTIPLIER = 0.75; // soften the first enemy wave
@@ -290,17 +280,16 @@ public class PhysicsConfig {
     public static final double FINAL_BATTLE_ARENA_RADIUS = 220.0; // Earth-centered radius players and enemies cannot cross
     public static final double FINAL_BATTLE_ARENA_MARGIN = 0.25; // inset to avoid collision-edge and rounding escapes
 
-    // Level-indexed values. Index 0 is unused; level 1 is slightly stronger for a smoother opening.
+    // Rank-indexed values. Rank zero preserves the former level-one ship values.
     public static final double[] SPEED_LIMITS = {
-            0.0, 10.0, 10.0, 12.0, 28.0, 45.0, 60.0, 75.0, 90.0
+            15.0, 20.0, 25.0, 50.0, 60.0, 70.0, 90.0, 100.0
     };
     public static final double[] THRUST_POWERS = {
-            0.0, SHIP_THRUST, SHIP_THRUST, SHIP_THRUST,
-            SHIP_THRUST, SHIP_THRUST, SHIP_THRUST, SHIP_THRUST, SHIP_THRUST
+            SHIP_THRUST, SHIP_THRUST, SHIP_THRUST, SHIP_THRUST,
+            SHIP_THRUST, SHIP_THRUST, SHIP_THRUST, SHIP_THRUST
     };
 
     // ── Camera ───────────────────────────────────────────────────────────
-    public static final double CAMERA_ZOOM        = 0.9;
     public static final double CAMERA_BASE_ZOOM   = 50.0; // initial zoom used as the 1.0x HUD reference
     public static final double CAMERA_LOCK_ZOOM   = 25.0; // 0.5x zoom for nearby combat and the asteroid belt
     public static final double CAMERA_MIN_ZOOM    = 10.0; // smallest manual zoom
@@ -309,7 +298,7 @@ public class PhysicsConfig {
 
     // ── Sun ──────────────────────────────────────────────────────────────
     public static final double SUN_MASS           = 50000;
-    public static final double SUN_RADIUS         = 25.0;
+    public static final double SUN_RADIUS         = 60.0;
     public static final double SUN_GRAVITY_RADIUS = 140.0;
     public static final double SUN_X              = 0.0;
     public static final double SUN_Y              = 0.0;
@@ -369,6 +358,15 @@ public class PhysicsConfig {
     public static final double JUPITER_GRAVITY_RADIUS = 100.0;
     public static final double JUPITER_START_ANGLE    = 3.8;
 
+    // Start at Venus's gate for the opening encounter.
+    public static final double SHIP_START_X =
+            VENUS_SEMI_MAJOR * Math.cos(VENUS_START_ANGLE)
+                    + VENUS_RADIUS + PLANET_GATE_OFFSET;
+    public static final double SHIP_START_Y =
+            VENUS_SEMI_MINOR * Math.sin(VENUS_START_ANGLE);
+    public static final double SHIP_START_VX = 0;
+    public static final double SHIP_START_VY = 0;
+
     // ── Saturn ───────────────────────────────────────────────────────────
     public static final double SATURN_MASS           = 500;
     public static final double SATURN_RADIUS         = 32.0;
@@ -396,39 +394,19 @@ public class PhysicsConfig {
     public static final double NEPTUNE_GRAVITY_RADIUS = 70.0;
     public static final double NEPTUNE_START_ANGLE    = 5.1;
 
-    // ── Fire rate cooldown per level (seconds between shots) ─────────────
-    // Level 1 starts with a quicker cadence; level 8 remains the fastest.
+    // ── Fire cooldown per Fire Control rank (seconds between shots) ──────
     public static final double[] FIRE_RATES = {
-            0.0,   // index 0 unused
-            0.32,  // Level 1 — faster opening fire
-            0.32,  // Level 2
-            0.26,  // Level 3
-            0.20,  // Level 4
-            0.16,  // Level 5 — Saturn
-            0.12,  // Level 6
-            0.10,  // Level 7
-            0.08,  // Level 8 — rapid fire
+            0.32,  // Rank 0: former level-one value
+            0.32, 0.26, 0.20, 0.16, 0.12, 0.10, 0.08
     };
 
     public static final double[] BRAKE_STOP_TIMES = {
-            0.0,   // index 0 unused
-            4.0,   // Level 1
-            3.5,   // Level 2
-            3.0,   // Level 3
-            2.5,   // Level 4
-            2.0,   // Level 5
-            1.6,   // Level 6
-            1.3,   // Level 7
-            1.0,   // Level 8
+            4.0,   // Rank 0: former level-one value
+            3.5, 3.0, 2.5, 2.0, 1.6, 1.3, 1.0
     };
 
-    // ── Weapons per level ────────────────────────────────────────────────
-    // Seconds to charge the laser from 0 to 100% after the Jupiter Warden unlocks it.
-    public static final double[] CHARGE_TIMES   = {0, 10.0, 10.0, 10.0, 10.0, 10.0, 8.0, 6.0, 4.0};
+    // ── Weapon values by Laser Capacitor rank ─────────────────────────────
+    // Capacitor upgrades reduce the charge time of the Warden's laser.
+    public static final double[] CHARGE_TIMES   = {1.8, 1.6, 1.4, 1.2, 1.0, 0.85, 0.7, 0.6};
 
-    // Bullets per magazine: bigger as the fire rate speeds up
-    public static final int[]    MAGAZINE_SIZES = {0, 10, 14, 18, 22, 28, 34, 42, 50};
-
-    // Seconds to reload
-    public static final double[] RELOAD_TIMES   = {0, 2.0, 1.9, 1.8, 1.6, 1.5, 1.4, 1.3, 1.2};
 }

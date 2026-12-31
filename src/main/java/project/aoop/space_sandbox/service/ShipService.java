@@ -1,5 +1,6 @@
 package project.aoop.space_sandbox.service;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import project.aoop.space_sandbox.config.PhysicsConfig;
 import project.aoop.space_sandbox.entity.CelestialBody;
@@ -13,15 +14,28 @@ public class ShipService {
 
     private final Ship          ship;
     private final GravitySystem gravitySystem;
-    private final LevelService  levelService;
-    private final BoostService  boostService;
+    private final ShipStats stats;
+    private final BoostService boostService;
+    private double driftRemaining;
+    private double driftDirectionX;
+    private double driftDirectionY;
+    private double dashRemaining;
 
-    public ShipService(Ship ship, GravitySystem gravitySystem,
-                       LevelService levelService, BoostService boostService) {
+    @Autowired
+    public ShipService(Ship ship, GravitySystem gravitySystem, ShipStats stats,
+                       BoostService boostService) {
         this.ship          = ship;
         this.gravitySystem = gravitySystem;
-        this.levelService  = levelService;
-        this.boostService  = boostService;
+        this.stats = stats;
+        this.boostService = boostService;
+    }
+
+    public ShipService(Ship ship, GravitySystem gravitySystem, LevelService levelService) {
+        PlayerProfile profile = new PlayerProfile();
+        this.ship = ship;
+        this.gravitySystem = gravitySystem;
+        this.stats = new ShipStats(profile, levelService);
+        this.boostService = new BoostService(stats);
     }
 
     /** The mouse decides where the ship faces: it swings toward targetAngle. */
@@ -37,10 +51,13 @@ public class ShipService {
     }
 
     public void drive(double dt, double forward, double strafe) {
-        boostService.update(dt);
+        drive(dt, forward, strafe, false);
+    }
 
-        double limit = levelService.getSpeedLimit();
-        double boostMax = levelService.getBoostSpeedLimit();
+    public void drive(double dt, double forward, double strafe, boolean orbitAssistEngaged) {
+        boostService.update(dt, orbitAssistEngaged);
+        double limit = stats.getTopSpeed();
+        double boostMax = limit * stats.getBoostSpeedMultiplier();
         boolean boosting = boostService.isActive();
         double cap = boosting ? boostMax : limit;
         double before = ship.getSpeed();
@@ -84,49 +101,68 @@ public class ShipService {
             ship.scaleSpeedTo(Math.max(cap, speed - bleed * dt));
         } else if (!accelerating) {
             // nothing held: coast down
-            ship.scaleSpeedTo(Math.max(0, speed - limit / PhysicsConfig.COAST_TIME * dt));
+            ship.scaleSpeedTo(Math.max(0, speed - limit / stats.getCoastDownTime() * dt));
         }
     }
 
     public void brake(double dt) {
-        ship.brake(dt, levelService.getBrakePower());
+        ship.brake(dt, stats.getBrakePower());
     }
 
     public boolean evasiveDrift(double directionX, double directionY) {
         if (!boostService.tryEvasiveDodge()) return false;
         double length = Math.hypot(directionX, directionY);
-        if (length < 1e-6) {
-            length = ship.getSpeed();
-            if (length > 1e-6) {
-                directionX = ship.getVx() / length;
-                directionY = ship.getVy() / length;
-            } else {
-                directionX = Math.cos(ship.getAngle());
-                directionY = Math.sin(ship.getAngle());
-                length = 1;
-            }
-        } else {
-            directionX /= length;
-            directionY /= length;
-        }
-        double speed = ship.getSpeed();
-        if (speed > 1e-9) {
-            // Redirect the existing drift to clear the attack line without adding speed.
-            ship.setVx(directionX * speed);
-            ship.setVy(directionY * speed);
-        }
+        if (length < 1e-6) return false;
+        driftDirectionX = directionX / length;
+        driftDirectionY = directionY / length;
+        driftRemaining = PhysicsConfig.EVASIVE_DRIFT_DURATION;
+        return true;
+    }
+
+    public boolean dash(double directionX, double directionY) {
+        double length = Math.hypot(directionX, directionY);
+        if (length < 1e-6 || boostService.tryDash() != Reactor.Result.OK) return false;
+        directionX /= length;
+        directionY /= length;
+        double impulse = stats.getTopSpeed() * PhysicsConfig.SPACE_DASH_IMPULSE_FRACTION;
+        ship.setVx(ship.getVx() + directionX * impulse);
+        ship.setVy(ship.getVy() + directionY * impulse);
+        driftDirectionX = directionX;
+        driftDirectionY = directionY;
+        dashRemaining = PhysicsConfig.SPACE_DASH_DURATION;
         return true;
     }
 
     public void update(List<CelestialBody> bodies, double dt) {
         gravitySystem.applyGravity(ship, bodies, dt);
         ship.update(dt);
+        if (dashRemaining > 0) {
+            dashRemaining = Math.max(0, dashRemaining - dt);
+            if (dashRemaining == 0) {
+                double cap = stats.getTopSpeed()
+                        * (boostService.isActive() ? stats.getBoostSpeedMultiplier() : 1.0);
+                if (ship.getSpeed() > cap) ship.scaleSpeedTo(cap);
+            }
+        }
+        if (driftRemaining > 0) {
+            double driftTime = Math.min(dt, driftRemaining);
+            ship.setX(ship.getX() + driftDirectionX * PhysicsConfig.EVASIVE_DRIFT_SPEED * driftTime);
+            ship.setY(ship.getY() + driftDirectionY * PhysicsConfig.EVASIVE_DRIFT_SPEED * driftTime);
+            driftRemaining = Math.max(0, driftRemaining - dt);
+        }
     }
 
-    public boolean isCrashSpeed() {
-        return ship.getSpeed() > levelService.getSpeedLimit() * 3;
+    public void resetDrift() {
+        boostService.reset();
+        dashRemaining = 0;
+        driftRemaining = 0;
+        driftDirectionX = 0;
+        driftDirectionY = 0;
     }
 
-    public void crash()   { ship.crash(); }
+    public boolean isDashing() { return dashRemaining > 0; }
+    public boolean isOrbitAssistEngaged(List<? extends CelestialBody> bodies) {
+        return gravitySystem.isOrbitAssistEngaged(ship, bodies);
+    }
     public Ship getShip() { return ship; }
 }

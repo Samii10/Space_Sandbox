@@ -3,6 +3,8 @@ package project.aoop.space_sandbox.network;
 import jakarta.annotation.PreDestroy;
 import javafx.application.Platform;
 import org.springframework.stereotype.Service;
+import org.springframework.context.event.EventListener;
+import project.aoop.space_sandbox.event.GameEvents;
 import project.aoop.space_sandbox.entity.Bullet;
 import project.aoop.space_sandbox.entity.Moon;
 import project.aoop.space_sandbox.entity.Planet;
@@ -24,9 +26,14 @@ import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Base64;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Queue;
+import java.util.Set;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
@@ -47,11 +54,17 @@ import java.util.function.Consumer;
 @Service
 public class NetworkService {
 
+    private static final System.Logger LOGGER =
+            System.getLogger(NetworkService.class.getName());
+    private static final long RUNTIME_WARNING_INTERVAL_MILLIS = 5_000;
+    private static long lastRuntimeWarningMillis;
+
     public enum Mode { OFFLINE, HOST, CLIENT }
 
     public static final int PORT = 9090;
 
-    private static final int    PROTOCOL            = 1;
+    private static final int    PROTOCOL            = 3;
+    private static final int    MAX_CHAT_LENGTH     = 200;
     private static final long   TIMEOUT_NANOS       = 6_000_000_000L;   // silence for 6 s = gone
     private static final int    TICK_MS             = 50;               // 20 updates per second
     private static final double PLANET_SYNC_SECONDS = 0.5;
@@ -85,6 +98,15 @@ public class NetworkService {
     private volatile boolean          hostLaserMirror;
     private volatile String           roomCode        = "";
     private volatile Consumer<String> noticeListener;
+    private volatile Consumer<ChatMessage> chatListener;
+    private volatile Consumer<WarpMessage> warpListener;
+    private volatile Consumer<FlowMessage> flowListener;
+    private volatile Consumer<PickupMessage> pickupListener;
+
+    public record ChatMessage(String sender, String text) {}
+    public record WarpMessage(boolean started, String from, String to) {}
+    public record FlowMessage(String event, int level) {}
+    public record PickupMessage(boolean spawned, double x, double y, double vx, double vy) {}
 
     // current session (guarded by lock)
     private ExecutorService          pool;
@@ -170,7 +192,7 @@ public class NetworkService {
                 BufferedWriter w = new BufferedWriter(new OutputStreamWriter(s.getOutputStream(), StandardCharsets.UTF_8));
 
                 writeNow(w, Msg.of(MessageType.HELLO, PROTOCOL));
-                Msg reply = Msg.decode(r.readLine());
+                Msg reply = Msg.decode(readProtocolLine(r));
 
                 if (reply == null) throw new IOException("the host sent nothing");
                 if (reply.type == MessageType.FULL) {
@@ -182,10 +204,10 @@ public class NetworkService {
                     return;
                 }
                 if (reply.type != MessageType.WELCOME) throw new IOException("unexpected reply");
+                if (reply.i(0) != PROTOCOL) throw new IOException("incompatible host protocol");
 
                 pendingLevel = reply.i(1);
-                pendingLaserUnlocked = reply.size() > 2
-                        ? reply.b(2) : pendingLevel >= LevelService.LASER_LEVEL;
+                pendingLaserUnlocked = reply.b(2);
                 s.setSoTimeout(0);
                 if (adopt(s, r, w)) {
                     Platform.runLater(() -> {
@@ -235,8 +257,8 @@ public class NetworkService {
         while ((m = inbound.poll()) != null) {
             try {
                 handle(m);
-            } catch (RuntimeException ignored) {
-                // a malformed message must never crash the game
+            } catch (RuntimeException failure) {
+                logRuntimeFailure("processing an inbound message", failure);
             }
         }
 
@@ -251,9 +273,10 @@ public class NetworkService {
     }
 
     private void handle(Msg m) {
+        if (!isAllowedInbound(mode, m.type)) return;
         switch (m.type) {
             case SHIP -> {
-                remote.applySnapshot(m.d(0), m.d(1), m.d(2), m.d(3), m.d(4), (int) m.d(5), m.b(6));
+                remote.applySnapshot(m.d(0), m.d(1), m.d(2), m.d(3), m.d(4), m.i(5), m.b(6));
                 if (mode == Mode.CLIENT && !placed && localShip != null) {
                     placed = true;                                   // guest starts beside the host
                     localShip.setX(m.d(0) + CLIENT_SPAWN_OFFSET);
@@ -265,13 +288,112 @@ public class NetworkService {
             case FIRE    -> combatService.spawnRemotePlasma(m.d(0), m.d(1), m.d(2), m.d(3), m.d(4), m.d(5));
             case BEAM    -> combatService.spawnRemoteBeam(m.d(0));
             case LEVEL   -> {
-                int target = (int) m.d(0);
+                int target = m.i(0);
                 matchLevel(target);
-                levelService.setLaserUnlocked(m.size() > 1
-                        ? m.b(1) : target >= LevelService.LASER_LEVEL);
+                levelService.setLaserUnlocked(m.b(1));
             }
             case PLANETS -> applyPlanets(m);
+            case WARP -> {
+                Consumer<WarpMessage> listener = warpListener;
+                if (listener != null) listener.accept(new WarpMessage(
+                        "START".equals(m.s(0)), m.s(1), m.s(2)));
+            }
+            case FLOW -> {
+                Consumer<FlowMessage> listener = flowListener;
+                if (listener != null) listener.accept(new FlowMessage(m.s(0), m.i(1)));
+            }
+            case PICKUP -> {
+                Consumer<PickupMessage> listener = pickupListener;
+                if (listener != null) listener.accept("SPAWN".equals(m.s(0))
+                        ? new PickupMessage(true, m.d(2), m.d(3), m.d(4), m.d(5))
+                        : new PickupMessage(false, 0, 0, 0, 0));
+            }
+            case CHAT    -> receiveChat(m);
             default      -> { }
+        }
+    }
+
+    private void receiveChat(Msg message) {
+        if (message.size() != 1 || message.s(0).length() > 1100) return;
+        try {
+            String text = new String(Base64.getDecoder().decode(message.s(0)), StandardCharsets.UTF_8)
+                    .replaceAll("[\\p{Cntrl}]", " ").trim();
+            if (text.isEmpty() || text.length() > MAX_CHAT_LENGTH) return;
+            Consumer<ChatMessage> listener = chatListener;
+            if (listener != null) listener.accept(new ChatMessage(isHost() ? "P2" : "P1", text));
+        } catch (IllegalArgumentException ignored) {
+            // Ignore malformed chat payloads without affecting the session.
+        }
+    }
+
+    public boolean sendChat(String message) {
+        if (!connected || message == null) return false;
+        String text = message.replaceAll("[\\p{Cntrl}]", " ").trim();
+        if (text.isEmpty() || text.length() > MAX_CHAT_LENGTH) return false;
+
+        String encoded = Base64.getEncoder().encodeToString(text.getBytes(StandardCharsets.UTF_8));
+        send(Msg.of(MessageType.CHAT, encoded));
+        Consumer<ChatMessage> listener = chatListener;
+        if (listener != null) listener.accept(new ChatMessage("You", text));
+        return true;
+    }
+
+    public void sendWarpState(boolean started, String from, String to) {
+        if (mode == Mode.HOST && connected) {
+            send(Msg.of(MessageType.WARP, started ? "START" : "FINISH", from, to));
+        }
+    }
+
+    public void setWarpListener(Consumer<WarpMessage> listener) {
+        warpListener = listener;
+    }
+
+    public void setFlowListener(Consumer<FlowMessage> listener) {
+        flowListener = listener;
+    }
+
+    public void setPickupListener(Consumer<PickupMessage> listener) {
+        pickupListener = listener;
+    }
+
+    @EventListener
+    public void on(GameEvents.SectorCleared event) {
+        sendFlowMessage("SPACE_CLEARED", event.level());
+    }
+
+    @EventListener
+    public void on(GameEvents.GroundCleared event) {
+        sendFlowMessage("GROUND_CLEARED", event.level());
+    }
+
+    @EventListener
+    public void on(GameEvents.RelaySpawned event) {
+        sendFlowMessage("RELAY_SPAWNED", event.level());
+    }
+
+    @EventListener
+    public void on(GameEvents.RelayDestroyed event) {
+        sendFlowMessage("RELAY_DESTROYED", event.level());
+    }
+
+    @EventListener
+    public void on(GameEvents.PickupSpawned event) {
+        if ("LASER_CORE".equals(event.id()) && mode == Mode.HOST && connected) {
+            send(Msg.of(MessageType.PICKUP, "SPAWN", event.id(), event.x(), event.y(),
+                    event.vx(), event.vy()));
+        }
+    }
+
+    @EventListener
+    public void on(GameEvents.PickupCollected event) {
+        if ("LASER_CORE".equals(event.id()) && mode == Mode.HOST && connected) {
+            send(Msg.of(MessageType.PICKUP, "COLLECTED", event.id()));
+        }
+    }
+
+    private void sendFlowMessage(String event, int level) {
+        if (mode == Mode.HOST && connected) {
+            send(Msg.of(MessageType.FLOW, event, level));
         }
     }
 
@@ -284,14 +406,25 @@ public class NetworkService {
 
     // keep both machines' planets in the same place
     private void applyPlanets(Msg m) {
+        if (m.size() != planets.size()) return;
+
+        Map<String, Planet> planetsByName = new HashMap<>();
+        for (Planet planet : planets) planetsByName.put(planet.getName(), planet);
+        Map<String, Double> angles = new HashMap<>();
+        Set<String> seen = new HashSet<>();
         for (int i = 0; i < m.size(); i++) {
-            String[] kv = m.s(i).split("=");
-            if (kv.length != 2) continue;
-            double angle = Double.parseDouble(kv[1]);
-            for (Planet p : planets) {
-                if (p.getName().equals(kv[0])) p.setOrbitalAngle(angle);
-            }
+            String field = m.s(i);
+            int separator = field.indexOf('=');
+            if (separator <= 0 || separator != field.lastIndexOf('=')) return;
+            String name = field.substring(0, separator);
+            if (!planetsByName.containsKey(name) || !seen.add(name)) return;
+            double angle = Double.parseDouble(field.substring(separator + 1));
+            if (!Double.isFinite(angle)) return;
+            angles.put(name, angle);
         }
+        if (angles.size() != planetsByName.size()) return;
+
+        for (Planet planet : planets) planet.setOrbitalAngle(angles.get(planet.getName()));
         // planets first, then the Moon (it rides on Earth)
         for (Planet p : planets) if (!(p instanceof Moon)) orbitalMechanics.update(p, 0);
         for (Planet p : planets) if (p instanceof Moon mo) mo.updateAroundEarth(0);
@@ -361,6 +494,9 @@ public class NetworkService {
                     });
                 }
             } catch (IOException | RuntimeException e) {
+                if (e instanceof RuntimeException failure) {
+                    logRuntimeFailure("handling an incoming connection", failure);
+                }
                 closeQuietly(s);
             }
         }
@@ -372,7 +508,7 @@ public class NetworkService {
         BufferedReader r = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.UTF_8));
         BufferedWriter w = new BufferedWriter(new OutputStreamWriter(s.getOutputStream(), StandardCharsets.UTF_8));
 
-        Msg hello = Msg.decode(r.readLine());
+        Msg hello = Msg.decode(readProtocolLine(r));
         if (hello == null || hello.type != MessageType.HELLO) {
             closeQuietly(s);
             return false;
@@ -422,7 +558,7 @@ public class NetworkService {
 
         try {
             String line;
-            while ((line = r.readLine()) != null) {
+            while ((line = readProtocolLine(r)) != null) {
                 lastRxNanos = System.nanoTime();
                 Msg m = Msg.decode(line);
                 if (m == null || m.type == MessageType.PING) continue;
@@ -433,6 +569,14 @@ public class NetworkService {
         } catch (IOException e) {
             fail("Connection lost.");
         }
+    }
+
+    static String readProtocolLine(BufferedReader reader) throws IOException {
+        return NetworkProtocol.readLine(reader);
+    }
+
+    static boolean isAllowedInbound(Mode receiverMode, MessageType type) {
+        return NetworkProtocol.isAllowedInbound(receiverMode, type);
     }
 
     // net-writer
@@ -477,9 +621,17 @@ public class NetworkService {
             if (System.nanoTime() - lastRxNanos > TIMEOUT_NANOS) {
                 fail("Your partner stopped responding.");
             }
-        } catch (RuntimeException ignored) {
-            // an exception would silently cancel a scheduled task, so swallow it
+        } catch (RuntimeException failure) {
+            logRuntimeFailure("running the network tick", failure);
         }
+    }
+
+    private static synchronized void logRuntimeFailure(String activity, RuntimeException failure) {
+        long now = System.currentTimeMillis();
+        if (now - lastRuntimeWarningMillis < RUNTIME_WARNING_INTERVAL_MILLIS) return;
+        lastRuntimeWarningMillis = now;
+        LOGGER.log(System.Logger.Level.WARNING,
+                "Unexpected failure while " + activity, failure);
     }
 
     // ════════════════════════════════════════════════════════════════════
@@ -601,4 +753,5 @@ public class NetworkService {
     public boolean isConnected() { return connected; }
     public String  getRoomCode() { return roomCode; }
     public void    setNoticeListener(Consumer<String> listener) { this.noticeListener = listener; }
+    public void    setChatListener(Consumer<ChatMessage> listener) { this.chatListener = listener; }
 }

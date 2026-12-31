@@ -20,7 +20,6 @@ import project.aoop.space_sandbox.service.NavigationService;
 import project.aoop.space_sandbox.service.ShipStats;
 import project.aoop.space_sandbox.service.ShipUpgradeService;
 import project.aoop.space_sandbox.service.ResearchObjective;
-import project.aoop.space_sandbox.story.StoryState;
 
 import java.util.List;
 import java.util.Locale;
@@ -36,20 +35,18 @@ public class HUDRenderer {
     private final CombatService combatService;
     private final ShipStats shipStats;
     private final ShipUpgradeService upgrades;
-    private final StoryState storyState;
     private final ResearchObjective researchObjective;
 
     public HUDRenderer(GameCamera camera, LevelService levelService,
                        NavigationService navigationService, CombatService combatService,
                        ShipStats shipStats, ShipUpgradeService upgrades,
-                       StoryState storyState, ResearchObjective researchObjective) {
+                       ResearchObjective researchObjective) {
         this.camera            = camera;
         this.levelService      = levelService;
         this.navigationService = navigationService;
         this.combatService = combatService;
         this.shipStats = shipStats;
         this.upgrades = upgrades;
-        this.storyState = storyState;
         this.researchObjective = researchObjective;
     }
 
@@ -75,7 +72,7 @@ public class HUDRenderer {
         double x = 14, y = 14;
         double width = 264;
         boolean researching = levelService.getLevel() == 2;
-        double height = researching ? 146 : 112;
+        double height = researching ? 112 : 78;
 
         drawPanel(gc, x, y, width, height);
         gc.setTextAlign(TextAlignment.LEFT);
@@ -92,37 +89,22 @@ public class HUDRenderer {
         gc.setFill(Color.web("#65e5ff"));
         gc.fillText("CORES  " + upgrades.getAlienCores(), x + 146, y + 59);
 
-        drawEarthShield(gc, x + 14, y + 80, width - 28);
         if (researching) {
             int total = researchObjective.totalCount();
             int collected = researchObjective.collectedCount();
             gc.setFont(Font.font("Courier New", FontWeight.BOLD, 11));
             gc.setFill(Color.web("#ffbf4a"));
-            gc.fillText("RESEARCH", x + 14, y + 117);
+            gc.fillText("RESEARCH", x + 14, y + 83);
             gc.setTextAlign(TextAlignment.RIGHT);
             gc.setFill(Color.WHITE);
-            gc.fillText(collected + " / " + total, x + width - 14, y + 117);
+            gc.fillText(collected + " / " + total, x + width - 14, y + 83);
             gc.setTextAlign(TextAlignment.LEFT);
-            drawMeter(gc, x + 14, y + 126, width - 28, 7,
+            drawMeter(gc, x + 14, y + 92, width - 28, 7,
                     total == 0 ? 0 : (double) collected / total,
                     Color.web("#ffbf4a"));
         }
     }
 
-    private void drawEarthShield(GraphicsContext gc, double x, double y, double width) {
-        int shield = storyState.earthShield();
-        gc.setFont(Font.font("Courier New", FontWeight.BOLD, 11));
-        gc.setFill(Color.WHITE);
-        gc.fillText("EARTH SHIELD", x, y);
-        gc.setTextAlign(TextAlignment.RIGHT);
-        gc.setFill(Color.web(shield > 0 ? "#ff6376" : "#a8b7cc"));
-        gc.fillText(shield + "%", x + width, y);
-        gc.setTextAlign(TextAlignment.LEFT);
-        gc.setFill(Color.color(1, 1, 1, 0.22));
-        gc.fillRoundRect(x, y + 7, width, 7, 7, 7);
-        gc.setFill(Color.web("#ff536b"));
-        gc.fillRoundRect(x, y + 7, width * Math.clamp(shield / 100.0, 0, 1), 7, 7, 7);
-    }
 
     // ── Target arrow ───────────────────────────────────────────────────────
 

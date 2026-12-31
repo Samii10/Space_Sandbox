@@ -18,6 +18,18 @@ import project.aoop.space_sandbox.service.AsteroidService;
 public class AsteroidRenderer {
 
     private static final Color OUTLINE = Color.color(0.09, 0.09, 0.11, 0.90);
+    private static final Color BOUNCE_LIGHT = Color.color(1, 1, 1, 0.10);
+    private static final Color CRATER_SHADOW = Color.color(0, 0, 0, 0.22);
+    private static final Color CRATER_RIM = Color.color(1, 1, 1, 0.28);
+    private static final Color[] SPECKLE_COLORS = {
+            Color.color(0, 0, 0, 0.14), Color.color(1, 1, 1, 0.12)
+    };
+    private static final int ROCK_COLOR_STEPS = 64;
+    private static final Color[] ROCK_COLORS = createRockColors();
+    private static final Color[] ROCK_DOT_COLORS = createRockDotColors();
+    private static final RadialGradient[] ROCK_GRADIENTS = createRockGradients();
+    private static final double[] CHIP_OFFSET_X = {-1.0, 0.8, 1.0, -0.6};
+    private static final double[] CHIP_OFFSET_Y = {-0.7, -1.0, 0.6, 1.0};
 
     private final GameCamera      camera;
     private final AsteroidService asteroidService;
@@ -25,6 +37,8 @@ public class AsteroidRenderer {
     // scratch buffers so we don't allocate per asteroid per frame
     private final double[] xs = new double[Asteroid.SHAPE_POINTS];
     private final double[] ys = new double[Asteroid.SHAPE_POINTS];
+    private final double[] debrisXs = new double[CHIP_OFFSET_X.length];
+    private final double[] debrisYs = new double[CHIP_OFFSET_Y.length];
 
     public AsteroidRenderer(GameCamera camera, AsteroidService asteroidService) {
         this.camera = camera;
@@ -57,26 +71,20 @@ public class AsteroidRenderer {
         gc.restore();
     }
 
-    // ── rock colour: light grey, slightly different per asteroid ─────────
-
-    private static Color rockColor(double tint) {
-        double g    = 0.60 + 0.22 * tint;        // 0.60 (stone grey) .. 0.82 (near white)
-        double warm = (tint - 0.5) * 0.05;       // tiny warm/cool drift
-        return Color.color(c01(g + warm), c01(g), c01(g - warm));
-    }
-
     // ── asteroid ─────────────────────────────────────────────────────────
 
     private void drawAsteroid(GraphicsContext gc, Asteroid a, double sx, double sy,
                               double r, double t) {
         if (a.getKind() == Asteroid.Kind.INCOMING) drawIncomingGlow(gc, a, sx, sy, r, t);
 
-        Color base = rockColor(a.getTint());
+        int tintIndex = Math.min(ROCK_COLOR_STEPS - 1,
+                (int) (a.getTint() * ROCK_COLOR_STEPS));
+        Color base = ROCK_COLORS[tintIndex];
 
         // far away: a dot is enough
         if (r < 2.5) {
             double rr = Math.max(r, 1.1);
-            gc.setFill(shade(base, 1.25));
+            gc.setFill(ROCK_DOT_COLORS[tintIndex]);
             gc.fillOval(sx - rr, sy - rr, rr * 2, rr * 2);
             return;
         }
@@ -94,10 +102,7 @@ public class AsteroidRenderer {
         }
 
         // body: bright top-left, dark far edge
-        gc.setFill(new RadialGradient(-135, 0.45, 0.5, 0.5, 0.5, true, CycleMethod.NO_CYCLE,
-                new Stop(0.00, shade(base, 1.50)),
-                new Stop(0.50, base),
-                new Stop(1.00, shade(base, 0.38))));
+        gc.setFill(ROCK_GRADIENTS[tintIndex]);
         gc.fillPolygon(xs, ys, n);
 
         // surface detail, clipped to the rock so nothing sticks out
@@ -110,7 +115,7 @@ public class AsteroidRenderer {
             gc.clip();
 
             // soft bounce light on the lit side
-            gc.setFill(Color.color(1, 1, 1, 0.10));
+            gc.setFill(BOUNCE_LIGHT);
             gc.fillOval(sx - r * 0.75, sy - r * 0.80, r * 1.1, r * 0.75);
 
             // craters: dark hollow + lit far wall
@@ -119,9 +124,9 @@ public class AsteroidRenderer {
                 double cx = sx + Math.cos(ang) * c[1] * r;
                 double cy = sy + Math.sin(ang) * c[1] * r;
                 double cr = c[2] * r;
-                gc.setFill(Color.color(0, 0, 0, 0.22));
+                gc.setFill(CRATER_SHADOW);
                 gc.fillOval(cx - cr, cy - cr, cr * 2, cr * 2);
-                gc.setStroke(Color.color(1, 1, 1, 0.28));
+                gc.setStroke(CRATER_RIM);
                 gc.setLineWidth(Math.max(0.8, r * 0.03));
                 gc.strokeArc(cx - cr, cy - cr, cr * 2, cr * 2, -110, 130, ArcType.OPEN);
             }
@@ -134,8 +139,7 @@ public class AsteroidRenderer {
                     double px  = sx + Math.cos(ang) * dd * r;
                     double py  = sy + Math.sin(ang) * dd * r;
                     double pr  = Math.max(0.8, r * 0.035);
-                    gc.setFill((i / 2) % 2 == 0 ? Color.color(0, 0, 0, 0.14)
-                            : Color.color(1, 1, 1, 0.12));
+                    gc.setFill(SPECKLE_COLORS[(i / 2) % 2]);
                     gc.fillOval(px - pr, py - pr, pr * 2, pr * 2);
                 }
             }
@@ -213,16 +217,15 @@ public class AsteroidRenderer {
             case Debris.CHIP -> {
                 double s = Math.max(d.getSize() * zoom, 1.4);
                 double cos = Math.cos(d.getAngle()), sin = Math.sin(d.getAngle());
-                double[] ox = {-s, s * 0.8, s, -s * 0.6};
-                double[] oy = {-s * 0.7, -s, s * 0.6, s};
-                double[] px = new double[4], py = new double[4];
-                for (int i = 0; i < 4; i++) {
-                    px[i] = sx + ox[i] * cos - oy[i] * sin;
-                    py[i] = sy + ox[i] * sin + oy[i] * cos;
+                for (int i = 0; i < CHIP_OFFSET_X.length; i++) {
+                    double ox = CHIP_OFFSET_X[i] * s;
+                    double oy = CHIP_OFFSET_Y[i] * s;
+                    debrisXs[i] = sx + ox * cos - oy * sin;
+                    debrisYs[i] = sy + ox * sin + oy * cos;
                 }
                 double g = 0.60 + 0.22 * d.getTint();
                 gc.setFill(Color.color(c01(g), c01(g), c01(g + 0.02), fade));
-                gc.fillPolygon(px, py, 4);
+                gc.fillPolygon(debrisXs, debrisYs, CHIP_OFFSET_X.length);
             }
             default -> {   // SPARK (bullet hit): stays warm so impacts read clearly
                 double s = Math.max(1.4, d.getSize() * zoom);
@@ -233,6 +236,39 @@ public class AsteroidRenderer {
     }
 
     // ── colour helpers ───────────────────────────────────────────────────
+
+    private static Color[] createRockColors() {
+        Color[] colors = new Color[ROCK_COLOR_STEPS];
+        for (int i = 0; i < ROCK_COLOR_STEPS; i++) {
+            double tint = i / (double) ROCK_COLOR_STEPS;
+            double g = 0.60 + 0.22 * tint;
+            double warm = (tint - 0.5) * 0.05;
+            colors[i] = Color.color(c01(g + warm), c01(g), c01(g - warm));
+        }
+        return colors;
+    }
+
+    private static Color[] createRockDotColors() {
+        Color[] colors = new Color[ROCK_COLOR_STEPS];
+        for (int i = 0; i < ROCK_COLOR_STEPS; i++) {
+            Color base = ROCK_COLORS[i];
+            colors[i] = shade(base, 1.25);
+        }
+        return colors;
+    }
+
+    private static RadialGradient[] createRockGradients() {
+        RadialGradient[] gradients = new RadialGradient[ROCK_COLOR_STEPS];
+        for (int i = 0; i < ROCK_COLOR_STEPS; i++) {
+            Color base = ROCK_COLORS[i];
+            gradients[i] = new RadialGradient(-135, 0.45, 0.5, 0.5, 0.5, true,
+                    CycleMethod.NO_CYCLE,
+                    new Stop(0.00, shade(base, 1.50)),
+                    new Stop(0.50, base),
+                    new Stop(1.00, shade(base, 0.38)));
+        }
+        return gradients;
+    }
 
     private static double c01(double v) { return Math.max(0, Math.min(1, v)); }
 
